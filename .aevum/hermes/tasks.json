@@ -1,0 +1,61 @@
+[
+  {
+    "id": "session_1794282606497_i36nz",
+    "prompt": "Giao tiếp nhóm/trực tiếp",
+    "status": "success",
+    "agentId": "hawl",
+    "createdAt": "2026-11-10T03:50:09.647Z",
+    "updatedAt": "2026-11-10T03:51:50.993Z",
+    "spaceId": "casual",
+    "telemetry": {
+      "turnCount": 5,
+      "toolCallsCount": 0,
+      "lastConceptVector": {
+        "CONCEPT_RESEARCH_DEEP": 0.5,
+        "CONCEPT_ENGINEERING_EXEC": 0,
+        "CONCEPT_PERSONA_RULES": 0,
+        "CONCEPT_SYSTEM_OBSERVE": 0,
+        "CONCEPT_SQUAD_COLLAB": 0
+      },
+      "currentWeights": {
+        "wPersona": 0.11987337479999996,
+        "wKnowledge": 0.21159029979999996,
+        "wMemory": 0.22210704979999998,
+        "wExecution": 0.2698777258000001,
+        "wExpansion": 0.17655154979999996
+      },
+      "dominantConcept": "CONCEPT_RESEARCH_DEEP",
+      "updatedAt": "2026-11-10T03:51:00.775Z"
+    }
+  },
+  {
+    "id": "direct_hawl",
+    "prompt": "Giao tiếp nhóm/trực tiếp",
+    "status": "success",
+    "agentId": "hawl",
+    "createdAt": "2026-11-27T17:51:32.615Z",
+    "updatedAt": "2026-11-27T17:52:43.669Z",
+    "spaceId": "W_coding",
+    "workspacePath": "D:/I2FLabs Vietnam/Nera",
+    "telemetry": {
+      "turnCount": 1,
+      "toolCallsCount": 0,
+      "lastConceptVector": {
+        "CONCEPT_RESEARCH_DEEP": 0,
+        "CONCEPT_ENGINEERING_EXEC": 0,
+        "CONCEPT_PERSONA_RULES": 0.3,
+        "CONCEPT_SYSTEM_OBSERVE": 0,
+        "CONCEPT_SQUAD_COLLAB": 0
+      },
+      "currentWeights": {
+        "wPersona": 0.137565,
+        "wKnowledge": 0.214315,
+        "wMemory": 0.20293999999999998,
+        "wExecution": 0.26899000000000006,
+        "wExpansion": 0.17618999999999999
+      },
+      "dominantConcept": "CONCEPT_PERSONA_RULES",
+      "updatedAt": "2026-11-27T17:51:33.422Z"
+    }
+  }
+]

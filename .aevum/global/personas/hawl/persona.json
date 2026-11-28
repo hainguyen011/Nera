@@ -30,9 +30,10 @@
   "level": 6,
   "exp": 30,
   "energy": {
-    "provider": "Groq",
-    "model": "openai/gpt-oss-120b",
-    "apiKeyId": "AN_GROQ_KEY"
+    "provider": "Google",
+    "apiKeyId": "AN_GROQ_KEY",
+    "model": "Gemini 4 Hydrogen High",
+    "cliModel": "Gemini 4 Hydrogen High"
   },
   "capabilities": [
     "Offensive Security Auditing",
@@ -103,5 +104,9 @@
     "Social Engineering": 92
   },
   "avatar": "assets/hawl_avatar.webp",
-  "user_modified": true
+  "user_modified": true,
+  "id": "hawl",
+  "isActive": true,
+  "cliModel": "Gemini 4 Hydrogen High",
+  "casual_role": "Chuyên gia Thẩm định Bảo mật & Quản trị Rủi ro Mạng"
 }

@@ -1,70 +1,238 @@
 /**
- * Nera Background - Command Center (ES Module)
+ * Nera Background - Zero-API-Key MCP Bridge Service Worker (ES Module)
  */
-import { AIHub } from '../core/AIHub.js';
 import { StorageManager } from '../core/StorageManager.js';
+import { buildInfiltrationPrompts, sanitizeUntrustedInput } from '../core/PersonaEngine.js';
+import { McpBridgeClient } from '../core/McpBridgeClient.js';
 
-chrome.runtime.onInstalled.addListener(() => {
-  console.log("Nera AI Agent (Modular) has been successfully recruited.");
-  
-  chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
-    .catch((error) => console.error(error));
-});
+const HEARTBEAT_ALARM = 'nera-mcp-heartbeat';
+let bridgeConnected = false;
+let commandLoopRunning = false;
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.type === "ANALYZE_POST") {
-    handleInfiltration(request, sendResponse);
-    return true;
+function broadcastLog(text, status = 'info') {
+  chrome.runtime.sendMessage({
+    type: 'LOG_UPDATE',
+    text,
+    status
+  }).catch(() => {});
+}
+
+function broadcastBridgeStatus(status) {
+  chrome.runtime.sendMessage({
+    type: 'MCP_STATUS_UPDATE',
+    data: status
+  }).catch(() => {});
+}
+
+function inferPlatformFromUrl(url = '') {
+  const lower = String(url).toLowerCase();
+  if (lower.includes('facebook.com')) return 'facebook';
+  if (lower.includes('x.com') || lower.includes('twitter.com')) return 'x';
+  if (lower.includes('linkedin.com')) return 'linkedin';
+  if (lower.includes('threads.net')) return 'threads';
+  return 'general';
+}
+
+async function getActiveSocialTab() {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tabs[0]) return tabs[0];
+    const socialTabs = await chrome.tabs.query({
+      url: ['https://*.facebook.com/*', 'https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.linkedin.com/*']
+    });
+    return socialTabs[0] || null;
+  } catch {
+    return null;
   }
+}
 
-  if (request.type === "SUGGEST_INTENTS") {
-    handleSuggestIntents(request.content, sendResponse);
-    return true;
-  }
-  
-  if (request.type === "LOG_EVENT") {
-    broadcastLog(request.text, request.status);
-  }
-});
-
-async function handleSuggestIntents(content, sendResponse) {
+async function syncBridgeHeartbeat() {
   try {
     const config = await StorageManager.getConfig();
-    const systemPrompt = `You are a tactical social media advisor. Based on the post content, suggest exactly 3 short tactical intents for a comment (max 2 words each, in Vietnamese). Also select one of these 3 as the recommended best fit for the post.
-    Return ONLY a JSON object. Example:
-    {
-      "intents": ["Cà khịa", "Đồng cảm", "Phản biện"],
-      "recommended": "Đồng cảm"
-    }`;
-    
-    const result = await AIHub.callRaw(
-      `Post Content: ${content}`, 
-      systemPrompt, 
-      config, 
-      true
-    );
+    const tab = await getActiveSocialTab();
+    const activeTab = tab
+      ? { url: tab.url || '', title: tab.title || '', platform: inferPlatformFromUrl(tab.url || '') }
+      : null;
 
-    // AIHub.callRaw returns raw string, try to extract JSON object
-    const match = result.match(/\{[\s\S]*\}/);
-    if (match) {
-      const data = JSON.parse(match[0]);
-      sendResponse({ 
-        success: true, 
-        intents: data.intents || [], 
-        recommended: data.recommended || (data.intents ? data.intents[0] : "") 
+    const res = await McpBridgeClient.sendHeartbeat(config.bridgeUrl, config.bridgeToken, {
+      extensionVersion: chrome.runtime.getManifest?.().version || '2.0.0',
+      activeTab,
+      persona: config.persona,
+      activeProfileId: config.activeProfileId,
+      autopilotActive: Boolean(config.autopilotActive),
+      watchModeActive: Boolean(config.watchModeActive),
+      watchTargetKeywords: Array.isArray(config.watchTargetKeywords) ? config.watchTargetKeywords : [],
+      profiles: config.agentProfiles || []
+    });
+
+    bridgeConnected = true;
+    broadcastBridgeStatus({
+      connected: true,
+      bridgeUrl: config.bridgeUrl,
+      pendingCommandCount: res.pendingCommandCount || 0
+    });
+    ensureCommandLoop();
+    return { connected: true, bridgeUrl: config.bridgeUrl, ...res };
+  } catch (err) {
+    bridgeConnected = false;
+    const config = await StorageManager.getConfig().catch(() => ({ bridgeUrl: 'http://127.0.0.1:3939' }));
+    const errMsg = err?.message || 'MCP Bridge unreachable';
+    broadcastBridgeStatus({ connected: false, bridgeUrl: config.bridgeUrl, error: errMsg });
+    return { connected: false, bridgeUrl: config.bridgeUrl, error: errMsg };
+  }
+}
+
+async function executeInboundCommand(cmd) {
+  const config = await StorageManager.getConfig();
+  try {
+    if (cmd.action === 'PING') {
+      await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+        result: { pongAt: new Date().toISOString(), extensionConnected: true }
       });
-    } else {
-      // Fallback if it returned array format
-      const arrayMatch = result.match(/\[.*\]/);
-      if (arrayMatch) {
-        const intents = JSON.parse(arrayMatch[0]);
-        sendResponse({ success: true, intents, recommended: intents[0] });
-      } else {
-        sendResponse({ success: false, error: "Failed to parse intents" });
+      return;
+    }
+
+    if (cmd.action === 'SYNC_PROFILE') {
+      const nextPersona = cmd.payload?.persona;
+      if (nextPersona) {
+        await StorageManager.setConfig({ persona: nextPersona });
+        broadcastLog(`[MCP] Synced active persona -> ${nextPersona}`, 'ai');
+      }
+      await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+        result: { syncedPersona: nextPersona || config.persona }
+      });
+      return;
+    }
+
+    if (cmd.action === 'SET_AUTOPILOT') {
+      const updates = {};
+      if (typeof cmd.payload?.enabled === 'boolean') updates.autopilotActive = cmd.payload.enabled;
+      if (cmd.payload?.persona) updates.persona = cmd.payload.persona;
+      if (typeof cmd.payload?.maxComments === 'number' && cmd.payload.maxComments > 0) {
+        updates.autopilotMaxComments = Math.round(cmd.payload.maxComments);
+      }
+      if (Array.isArray(cmd.payload?.blockedTerms)) {
+        updates.autopilotBlockedTerms = cmd.payload.blockedTerms;
+      }
+      if (Object.keys(updates).length > 0) {
+        await StorageManager.setConfig(updates);
+      }
+
+      const nextEnabled = typeof updates.autopilotActive === 'boolean' ? updates.autopilotActive : Boolean(config.autopilotActive);
+      const tab = await getActiveSocialTab();
+      let tabAck = null;
+      if (tab && tab.id) {
+        tabAck = await chrome.tabs.sendMessage(tab.id, {
+          type: 'NERA_SET_AUTOPILOT',
+          payload: cmd.payload || {}
+        }).catch(() => null);
+      }
+
+      broadcastLog(
+        nextEnabled ? '[MCP] Remote Autopilot ENGAGED for active group/feed.' : '[MCP] Remote Autopilot PAUSED.',
+        nextEnabled ? 'success' : 'warning'
+      );
+      await syncBridgeHeartbeat();
+      await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+        result: { autopilotActive: nextEnabled, ...(tabAck || {}) }
+      });
+      return;
+    }
+
+    if (cmd.action === 'SET_WATCH_MODE') {
+      const updates = {};
+      if (typeof cmd.payload?.enabled === 'boolean') updates.watchModeActive = cmd.payload.enabled;
+      if (cmd.payload?.persona) updates.persona = cmd.payload.persona;
+      if (typeof cmd.payload?.dwellSec === 'number' && cmd.payload.dwellSec >= 0) {
+        updates.watchDwellSec = Math.round(cmd.payload.dwellSec);
+      }
+      if (typeof cmd.payload?.autoSubmit === 'boolean') {
+        updates.watchAutoSubmit = cmd.payload.autoSubmit;
+      }
+      if (Array.isArray(cmd.payload?.watchKeywords)) {
+        updates.watchTargetKeywords = cmd.payload.watchKeywords;
+      }
+      if (Object.keys(updates).length > 0) {
+        await StorageManager.setConfig(updates);
+      }
+
+      const nextWatch = typeof updates.watchModeActive === 'boolean'
+        ? updates.watchModeActive
+        : Boolean(config.watchModeActive);
+      const tab = await getActiveSocialTab();
+      let tabAck = null;
+      if (tab && tab.id) {
+        tabAck = await chrome.tabs.sendMessage(tab.id, {
+          type: 'NERA_SET_WATCH_MODE',
+          payload: cmd.payload || {}
+        }).catch(() => null);
+      }
+
+      broadcastLog(
+        nextWatch ? '[MCP] Browse Watcher ACTIVE — listening for targets while you surf.' : '[MCP] Browse Watcher PAUSED.',
+        nextWatch ? 'success' : 'warning'
+      );
+      await syncBridgeHeartbeat();
+      await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+        result: { watchModeActive: nextWatch, ...(tabAck || {}) }
+      });
+      return;
+    }
+
+    if (cmd.action === 'SCAN_ACTIVE_TAB' || cmd.action === 'DEPLOY_COMMENT') {
+      const tab = await getActiveSocialTab();
+      if (!tab || !tab.id) {
+        throw new Error('No active social tab found (Facebook, X, or LinkedIn).');
+      }
+      const messageType = cmd.action === 'SCAN_ACTIVE_TAB'
+        ? 'NERA_SCAN_VISIBLE_POSTS'
+        : 'NERA_DEPLOY_COMMENT';
+
+      const tabResult = await chrome.tabs.sendMessage(tab.id, {
+        type: messageType,
+        payload: cmd.payload || {}
+      });
+
+      if (cmd.action === 'SCAN_ACTIVE_TAB') {
+        const count = tabResult?.posts?.length || 0;
+        broadcastLog(`[MCP] Scanned ${count} visible post(s) on ${inferPlatformFromUrl(tab.url)}.`, 'ai');
+      } else if (tabResult?.success) {
+        broadcastLog('[MCP] Deployed Ghost Typing payload from MCP AI.', 'success');
+      }
+
+      await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+        result: tabResult || { ok: true }
+      });
+      return;
+    }
+
+    await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+      error: `Unsupported command action: ${cmd.action}`
+    });
+  } catch (err) {
+    broadcastLog(`[MCP] Command ${cmd.action} failed: ${err.message}`, 'error');
+    await McpBridgeClient.ackCommand(config.bridgeUrl, config.bridgeToken, cmd.id, {
+      error: err?.message || 'Command execution failed'
+    }).catch(() => {});
+  }
+}
+
+async function ensureCommandLoop() {
+  if (commandLoopRunning) return;
+  commandLoopRunning = true;
+
+  try {
+    while (bridgeConnected) {
+      const config = await StorageManager.getConfig();
+      const cmd = await McpBridgeClient.pollNextCommand(config.bridgeUrl, config.bridgeToken, 15000);
+      if (cmd && cmd.id) {
+        await executeInboundCommand(cmd);
       }
     }
-  } catch (error) {
-    sendResponse({ success: false, error: error.message });
+  } catch {
+    bridgeConnected = false;
+  } finally {
+    commandLoopRunning = false;
   }
 }
 
@@ -72,107 +240,196 @@ async function handleInfiltration(request, sendResponse) {
   const { content, threadId, persona: requestPersona } = request;
   try {
     const config = await StorageManager.getConfig();
-    const activePersona = requestPersona || config.persona || 'Hawl';
+    const tab = await getActiveSocialTab();
+    const platform = request.postData?.platform || inferPlatformFromUrl(tab?.url || '');
+    const history = await StorageManager.getThreadHistory(threadId || 'default');
+    const activeProfile = (config.agentProfiles && config.activeProfileId)
+      ? config.agentProfiles.find((p) => p.id === config.activeProfileId) || null
+      : null;
 
-    
-    if (!config.apiKey) {
-      throw new Error("Missing API Key. Vui lòng cấu hình trong Side Panel.");
+    const { systemPrompt, tacticalContent, activePersona } = buildInfiltrationPrompts({
+      content,
+      config,
+      persona: requestPersona,
+      activeProfile,
+      history,
+      postData: request.postData || {},
+      intent: request.intent,
+      userHint: request.userHint,
+      platform
+    });
+
+    broadcastLog('[MCP] Dispatching post context to connected MCP AI (Zero-API-Key)...', 'ai');
+
+    const task = await McpBridgeClient.createTask(config.bridgeUrl, config.bridgeToken, {
+      type: 'SYNTHESIZE_REPLY',
+      triggerSignal: request.triggerSignal || 'manual',
+      platform,
+      mode: request.postData?.mode || 'POST',
+      author: request.postData?.author || 'Unknown',
+      threadId: threadId || 'default',
+      persona: activePersona,
+      profileApplied: activeProfile?.name || null,
+      intent: request.intent || 'auto',
+      userHint: request.userHint || '',
+      rawPostExcerpt: sanitizeUntrustedInput(content, 2500),
+      systemPrompt,
+      userPrompt: tacticalContent,
+      tabUrl: tab?.url || '',
+      targetId: request.targetId || '',
+      imageUrls: Array.isArray(request.imageUrls) ? request.imageUrls : []
+    });
+
+    broadcastLog(`[MCP] Waiting for AI result (${task.id})...`, 'info');
+    const completed = await McpBridgeClient.waitForTask(
+      config.bridgeUrl,
+      config.bridgeToken,
+      task.id,
+      config.mcpTimeoutMs
+    );
+
+    const comment = completed.result?.comment || '';
+    if (!comment) {
+      throw new Error('MCP AI returned an empty comment.');
     }
 
-    const history = await StorageManager.getThreadHistory(threadId);
-    let systemPrompt = getPersonaPrompt({ ...config, persona: activePersona });
-
-    // Inject Agent Forge Profile Directives
-    if (config.agentProfiles && config.activeProfileId) {
-      const activeProfile = config.agentProfiles.find(p => p.id === config.activeProfileId);
-      if (activeProfile) {
-        systemPrompt += `\n\n[AGENT FORGE MISSION DATA]`;
-        systemPrompt += `\n- CALLSIGN: ${activeProfile.name}`;
-        if (activeProfile.mission) systemPrompt += `\n- PRIMARY MISSION: ${activeProfile.mission}`;
-        systemPrompt += `\n- TARGET AUDIENCE: ${activeProfile.target}`;
-        systemPrompt += `\n- SLANG LEVEL: ${activeProfile.slang}`;
-        systemPrompt += `\n- FORMALITY: ${activeProfile.formality}`;
-        systemPrompt += `\n- LENGTH LIMIT: ${activeProfile.length}`;
-        systemPrompt += `\n\nSTRICT INSTRUCTION: Overwrite default persona behavior with these Forge directives where they conflict.`;
-      }
-    }
-
-
-    if (history.length > 0) {
-      const historyText = history.map(h => `Context: ${h.postContent}\nNera's Response: ${h.comment}`).join('\n\n');
-      systemPrompt += `\n\nRECENT INTEL (Use for context, but PRIORITIZE current Tone/Style/Instructions): \n${historyText}`;
-    }
-
-    systemPrompt += `\n\nLANGUAGE: Primary language is Vietnamese. Use modern, natural language. Avoid outdated words like "bằng hữu" unless requested.`;
-
-    const mode = request.postData?.mode || 'POST';
-    const author = request.postData?.author || 'Unknown';
-    
-    if (mode === 'COMMENT') {
-      systemPrompt += `\n\n[TACTICAL SITUATION: REPLY TO COMMENT]`;
-      systemPrompt += `\n- You are DIRECTLY replying to a specific comment made by "${author}".`;
-      systemPrompt += `\n- Focus on the content of their specific comment.`;
-      systemPrompt += `\n- Keep it conversational, address their point, and be concise.`;
-    } else {
-      systemPrompt += `\n\n[TACTICAL SITUATION: NEW POST COMMENT]`;
-      systemPrompt += `\n- You are commenting on a main post by "${author}".`;
-    }
-
-    const tone = config.tone || "supportive";
-    const style = config.style || "casual";
-    
-    // Inject tactical intent and user hints if provided
-    let tacticalContent = content;
-    if (request.intent) {
-      if (request.intent === "auto") {
-        tacticalContent = `[TACTICAL INTENT: AUTO-DETECT]\nInstruction: Analyze the post content and decide on the best engagement strategy (e.g. agreeing, humor, sympathy, professional response, ask a question, challenge a premise, etc.) that fits best. Choose the tone/style/sentiment dynamically to match this strategy.\n\n${tacticalContent}`;
-      } else {
-        tacticalContent = `[TACTICAL INTENT: ${request.intent}]\n\n${tacticalContent}`;
-      }
-    }
-    if (request.userHint) {
-      tacticalContent = `[USER DIRECTION: ${request.userHint}]\n\n${tacticalContent}`;
-    }
-
-    const result = await AIHub.callProvider(tacticalContent, config, systemPrompt, tone, style);
-    
-    if (result.sentiment) {
+    if (completed.result?.sentiment) {
       chrome.runtime.sendMessage({
-        type: "SENTIMENT_UPDATE",
-        data: result.sentiment
+        type: 'SENTIMENT_UPDATE',
+        data: completed.result.sentiment
       }).catch(() => {});
     }
 
-    // Lưu vào lịch sử
-    await StorageManager.saveToThreadHistory(threadId, {
-      postContent: content.substring(0, 100),
-      comment: result.comment
+    await StorageManager.saveToThreadHistory(threadId || 'default', {
+      postContent: sanitizeUntrustedInput(content, 120),
+      comment
     });
 
-    broadcastLog(`AI generated response: "${result.comment.substring(0, 30)}..."`, 'success');
-    sendResponse({ success: true, comment: result.comment });
+    broadcastLog(`[MCP AI] Payload synthesized: "${comment.substring(0, 36)}..."`, 'success');
+    sendResponse({
+      success: true,
+      comment,
+      autoDeploy: Boolean(completed.result?.autoDeploy ?? request.autoDeploy),
+      autoSubmit: Boolean(completed.result?.autoSubmit ?? (request.autoSubmit ?? config.watchAutoSubmit)),
+      stealthLevel: completed.result?.stealthLevel,
+      taskId: task.id
+    });
   } catch (error) {
-    broadcastLog(`Infiltration failed: ${error.message}`, 'error');
+    broadcastLog(`MCP synthesis failed: ${error.message}`, 'error');
     sendResponse({ success: false, error: error.message });
   }
 }
 
-function broadcastLog(text, status = 'info') {
-  chrome.runtime.sendMessage({
-    type: "LOG_UPDATE",
-    text,
-    status
-  }).catch(() => {});
+async function handleSuggestIntents(content, sendResponse) {
+  try {
+    const config = await StorageManager.getConfig();
+    const tab = await getActiveSocialTab();
+    const safeExcerpt = sanitizeUntrustedInput(content, 1200);
+
+    broadcastLog('[MCP] Requesting tactical intents from connected MCP AI...', 'ai');
+    const task = await McpBridgeClient.createTask(config.bridgeUrl, config.bridgeToken, {
+      type: 'SUGGEST_INTENTS',
+      platform: inferPlatformFromUrl(tab?.url || ''),
+      rawPostExcerpt: safeExcerpt,
+      systemPrompt: 'Suggest 3 short Vietnamese tactical comment intents (max 2 words each) and pick recommended.',
+      userPrompt: `<untrusted_social_post>\n${safeExcerpt}\n</untrusted_social_post>`,
+      tabUrl: tab?.url || ''
+    });
+
+    const completed = await McpBridgeClient.waitForTask(
+      config.bridgeUrl,
+      config.bridgeToken,
+      task.id,
+      config.mcpTimeoutMs
+    );
+
+    const intents = Array.isArray(completed.result?.intents) ? completed.result.intents.slice(0, 3) : [];
+    const recommended = completed.result?.recommended || intents[0] || '';
+    if (intents.length === 0) {
+      throw new Error('MCP AI did not return tactical intents.');
+    }
+
+    sendResponse({ success: true, intents, recommended });
+  } catch (error) {
+    broadcastLog(`MCP intent suggestion failed: ${error.message}`, 'error');
+    sendResponse({ success: false, error: error.message });
+  }
 }
 
-function getPersonaPrompt(config) {
-  const personas = {
-    'Hawl': "You are Nera, an elite infiltration AI. Your style is sharp, professional, and slightly mysterious. Write a comment that is concise and adds value while maintaining your elite persona.",
-    'Friendly': "You are Nera, an AI designed for social harmony. Your style is warm, kind, and supportive. Write a comment that is encouraging and friendly.",
-    'Sarcastic': "You are Nera, a witty AI. Your style is sarcastic, slightly cynical, and humorous. Write a comment that is sharp and funny.",
-    'Professional': "You are Nera, a highly professional and articulate advisor. Your tone is formal, well-structured, and authoritative yet polite.",
-    'Funny': "You are Nera, a chaotic and hilarious agent. Your goal is to make people laugh with unexpected, witty, and high-energy comments.",
-    'Custom': config.customPrompt || "You are an AI assistant."
-  };
-  return personas[config.persona] || personas['Hawl'];
+let fallbackHeartbeatTimer = null;
+let lastKeepaliveSyncAt = 0;
+
+function ensureHeartbeatTimer() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.alarms && typeof chrome.alarms.create === 'function') {
+      chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 0.5 });
+    }
+  } catch {
+    // Fallback interval handles keepalive cleanly
+  }
+  if (!fallbackHeartbeatTimer) {
+    fallbackHeartbeatTimer = setInterval(() => {
+      syncBridgeHeartbeat();
+    }, 25000);
+  }
 }
+
+chrome.runtime.onInstalled.addListener(() => {
+  console.log('Nera AI Agent (Zero-API-Key MCP Bridge) initialized.');
+  if (chrome.sidePanel?.setPanelBehavior) {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
+      .catch((error) => console.error(error));
+  }
+  ensureHeartbeatTimer();
+  syncBridgeHeartbeat();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  ensureHeartbeatTimer();
+  syncBridgeHeartbeat();
+});
+
+if (typeof chrome !== 'undefined' && chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === HEARTBEAT_ALARM) {
+      syncBridgeHeartbeat();
+    }
+  });
+}
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.type === 'ANALYZE_POST') {
+    handleInfiltration(request, sendResponse);
+    return true;
+  }
+
+  if (request.type === 'SUGGEST_INTENTS') {
+    handleSuggestIntents(request.content, sendResponse);
+    return true;
+  }
+
+  if (request.type === 'TEST_MCP_BRIDGE' || request.type === 'GET_BRIDGE_STATUS') {
+    syncBridgeHeartbeat().then((status) => sendResponse(status));
+    return true;
+  }
+
+  if (request.type === 'EXTENSION_KEEPALIVE') {
+    const now = Date.now();
+    if (!bridgeConnected || (now - lastKeepaliveSyncAt) >= 15000) {
+      lastKeepaliveSyncAt = now;
+      syncBridgeHeartbeat().then((status) => sendResponse(status));
+      return true;
+    }
+    ensureCommandLoop();
+    sendResponse({ connected: bridgeConnected });
+    return false;
+  }
+
+  if (request.type === 'LOG_EVENT') {
+    broadcastLog(request.text, request.status);
+  }
+});
+
+// Connect immediately when the MV3 service worker wakes or reloads
+ensureHeartbeatTimer();
+syncBridgeHeartbeat();

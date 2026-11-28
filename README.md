@@ -79,9 +79,50 @@ Adjust your infiltration signature via the Stealth settings:
 ## Deployment Summary
 
 1. Clone this repository into your tactical workspace.
-2. Load as an unpacked extension in Chrome Developer Mode.
-3. Configure your Neural Links (API Keys).
-4. Lock the target and initiate infiltration.
+2. Start the Nera MCP Server via your MCP Host (`mcp_config.json`) or standalone (`npm run bridge`).
+3. Load as an unpacked extension in Chrome Developer Mode (`2.0.0`).
+4. Verify `MCP LINKED` in Nera Side Panel (no API keys required) and initiate infiltration.
+
+## MCP Server Tool & Zero-API-Key Browser Bridge (v2.0)
+
+Nera runs as a zero-dependency Node.js ES module **Model Context Protocol (MCP)** server (`src/mcp/server.js`) paired with a built-in **Loopback Browser Bridge** (`http://127.0.0.1:3939`, also runnable standalone via `npm run bridge`). The Chrome Extension connects directly to this MCP Bridge **without storing or requiring any LLM API keys** — all AI reasoning and payload synthesis happen directly through the AI client connected to your MCP server.
+
+### Exposed MCP Tools (9 Tools)
+
+- **Browser <-> MCP AI Bridge Tools**:
+  - `nera_browser_status`: Inspect live Chrome Extension connection, active social tab (`facebook` / `x` / `linkedin`), pending tasks, and active profile.
+  - `nera_browser_get_pending_tasks`: Pull pending requests (`SYNTHESIZE_REPLY`, `SUGGEST_INTENTS`) sent from the Chrome Extension with `<untrusted_social_post>` fencing (supports `waitMs` long-polling).
+  - `nera_browser_submit_result`: Submit the MCP AI's Vietnamese comment, 3 tactical intents, Neural Sentiment Radar metrics, and optional `autoDeploy` back to the waiting Chrome Extension.
+  - `nera_browser_dispatch_command`: Proactively instruct the connected Chrome Extension (`SCAN_ACTIVE_TAB`, `DEPLOY_COMMENT`, `SYNC_PROFILE`, `PING`).
+- **Persona, Forge & Ghost Protocol Tools**:
+  - `nera_synthesize_payload`: Builds prompt blueprints / replies using Nera personas or Agent Forge profiles (zero-API-key MCP AI blueprint by default).
+  - `nera_suggest_intents`: Heuristic / tactical intent extractor.
+  - `nera_forge_profile`: Full CRUD (`list`, `get`, `upsert`, `delete`) for Agent Forge mission profiles persisted in the local vault (`NERA_VAULT_DIR` or `~/.nera`).
+  - `nera_analyze_context`: Extracts platform/post signals and thread history context.
+  - `nera_ghost_typing_plan`: Generates keystroke-level Ghost Typing timing plans (`fast`, `standard`, `human`, `paranoid`) and optionally dispatches directly to the Extension.
+
+### Quick Start & `mcp_config.json` (Zero API Keys Required)
+
+```bash
+npm test
+npm run mcp     # Starts stdio MCP Server + auto-starts Loopback Bridge at 127.0.0.1:3939
+npm run bridge  # Optional standalone Browser Bridge daemon
+```
+
+```json
+{
+  "mcpServers": {
+    "nera": {
+      "command": "node",
+      "args": ["d:/I2FLabs Vietnam/Nera/src/mcp/server.js"],
+      "env": {
+        "NERA_BRIDGE_PORT": "3939",
+        "NERA_VAULT_DIR": "d:/I2FLabs Vietnam/Nera/.nera_vault"
+      }
+    }
+  }
+}
+```
 
 ## Ethical Disclaimer
 

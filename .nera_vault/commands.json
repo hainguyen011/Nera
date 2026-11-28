@@ -1,0 +1,235 @@
+[
+  {
+    "id": "nera_cmd_1795831807370_vj01t",
+    "action": "SCAN_ACTIVE_TAB",
+    "payload": {
+      "stealthLevel": "standard",
+      "resetCounter": false
+    },
+    "status": "completed",
+    "createdAt": "2026-11-28T02:10:07.370Z",
+    "updatedAt": "2026-11-28T02:10:07.391Z",
+    "ackResult": {
+      "success": true,
+      "url": "https://www.facebook.com/groups/1385451906420187",
+      "count": 8,
+      "posts": [
+        {
+          "targetId": "nera-post-1",
+          "mode": "POST",
+          "author": "Trung Kiên",
+          "type": "SPONSORED",
+          "modality": "TEXT",
+          "content": "em tìm utra vài lít ạ bảo hành 3-6 ngày ok",
+          "metrics": {
+            "reactions": "0",
+            "comments": "2"
+          }
+        },
+        {
+          "targetId": "nera-post-2",
+          "mode": "COMMENT",
+          "author": "Trường Co'n",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "Em sẵn ultra 25k credit kbh :))",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-3",
+          "mode": "POST",
+          "author": "Nguyễn Văn Thịnh",
+          "type": "SPONSORED",
+          "modality": "IMAGE",
+          "content": "E SẴN NHIỀU ANTIGRAVITY ULTRA X20 BHF ạ",
+          "metrics": {
+            "reactions": "0",
+            "comments": "16"
+          }
+        },
+        {
+          "targetId": "nera-post-4",
+          "mode": "COMMENT",
+          "author": "Mai Art",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "BHF là là sao b?",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-5",
+          "mode": "COMMENT",
+          "author": "Hải Lâm",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "Ib giá luôn og",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-mwzrvsy5",
+          "mode": "POST",
+          "author": "Trương Xuân Văn",
+          "type": "SPONSORED",
+          "modality": "IMAGE",
+          "content": "TÌM CỘNG SỰ HOÀN THIỆN DỰ ÁN BOT TRADING … Xem thêm",
+          "metrics": {
+            "reactions": "0",
+            "comments": "26"
+          }
+        },
+        {
+          "targetId": "nera-post-7",
+          "mode": "COMMENT",
+          "author": "Tony Nguyen",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "Ib cơ chế xem sao bạn nhé",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-8",
+          "mode": "COMMENT",
+          "author": "Lê Phúc Tuấn Dũng",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "Vừa trader vàng 7-8 năm, vừa là dân IT, phù hợp với vị trí nhưng k biết hợp tác như thế nào đó bạn ?",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        }
+      ],
+      "autopilotActive": false,
+      "watchModeActive": false
+    },
+    "error": null
+  },
+  {
+    "id": "nera_cmd_1795831830572_w9ndd",
+    "action": "SET_WATCH_MODE",
+    "payload": {
+      "autoSubmit": false,
+      "stealthLevel": "standard",
+      "enabled": true,
+      "dwellSec": 4,
+      "resetCounter": false
+    },
+    "status": "failed",
+    "createdAt": "2026-11-28T02:10:30.572Z",
+    "updatedAt": "2026-11-28T02:10:30.616Z",
+    "ackResult": null,
+    "error": "Unsupported command action: SET_WATCH_MODE"
+  },
+  {
+    "id": "nera_cmd_1795832210116_a1852",
+    "action": "SCAN_ACTIVE_TAB",
+    "payload": {
+      "stealthLevel": "standard",
+      "resetCounter": false
+    },
+    "status": "completed",
+    "createdAt": "2026-11-28T02:16:50.116Z",
+    "updatedAt": "2026-11-28T02:16:50.141Z",
+    "ackResult": {
+      "success": true,
+      "url": "https://www.facebook.com/groups/1385451906420187",
+      "count": 5,
+      "posts": [
+        {
+          "targetId": "nera-post-1",
+          "mode": "POST",
+          "author": "Nguyễn Văn Thịnh",
+          "type": "SPONSORED",
+          "modality": "IMAGE",
+          "content": "E SẴN NHIỀU ANTIGRAVITY ULTRA X20 BHF ạ",
+          "metrics": {
+            "reactions": "0",
+            "comments": "23"
+          }
+        },
+        {
+          "targetId": "nera-post-2",
+          "mode": "COMMENT",
+          "author": "Mai Art",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "BHF là là sao b?",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-3",
+          "mode": "COMMENT",
+          "author": "Hải Lâm",
+          "type": "GROUP",
+          "modality": "TEXT",
+          "content": "Ib giá luôn og",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        },
+        {
+          "targetId": "nera-post-4",
+          "mode": "POST",
+          "author": "Trần Việt Anh Tuấn",
+          "type": "SPONSORED",
+          "modality": "IMAGE",
+          "content": "BIẾN IPHONE THÀNH LOA THANH TOÁN FREEĐơn giản òm. Làm theo y vầy là được. Giải thích thêm: Khối 1: nếu có thông báo từ app ngân hàng kèm điều kiện có nội dung \"thông báo biến động...\" thì bắt đầu chạy. Khối 2: regex trích nội dung giữa dấu + và VND Xem thêm",
+          "metrics": {
+            "reactions": "0",
+            "comments": "260"
+          }
+        },
+        {
+          "targetId": "nera-post-5",
+          "mode": "COMMENT",
+          "author": "Trần Việt Anh Tuấn",
+          "type": "GROUP",
+          "modality": "IMAGE",
+          "content": "Phím tắt cho anh em lười:",
+          "metrics": {
+            "reactions": "0",
+            "comments": "0"
+          }
+        }
+      ],
+      "autopilotActive": false,
+      "watchModeActive": true
+    },
+    "error": null
+  },
+  {
+    "id": "nera_cmd_1795832238091_6sf5s",
+    "action": "DEPLOY_COMMENT",
+    "payload": {
+      "text": "Tận dụng Shortcuts kết hợp Regex đọc thông báo thế này vừa gọn vừa đỡ tốn phí API. Bắt thêm case dấu chấm phẩy nữa là chuẩn!",
+      "targetId": "nera-post-4",
+      "autoSubmit": true,
+      "stealthLevel": "standard",
+      "resetCounter": false
+    },
+    "status": "completed",
+    "createdAt": "2026-11-28T02:17:18.091Z",
+    "updatedAt": "2026-11-28T02:17:32.183Z",
+    "ackResult": {
+      "success": true,
+      "targetId": "nera-post-4"
+    },
+    "error": null
+  }
+]

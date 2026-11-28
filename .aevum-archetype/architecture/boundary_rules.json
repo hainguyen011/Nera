@@ -1,0 +1,8 @@
+[
+  {
+    "type": "cannot_import",
+    "source": "tactical-ui-console",
+    "target": "dominfiltration",
+    "description": "Domain \"tactical-ui-console\" không được phép import từ \"dominfiltration\" (không có trong Depends On)"
+  }
+]

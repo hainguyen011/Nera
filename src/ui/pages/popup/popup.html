@@ -3,25 +3,21 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Nera Control Center</title>
+  <title>Nera MCP Control</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>⚡ NERA CONTROL</h1>
-  <div class="status">SYSTEM STATUS: OPERATIONAL</div>
+  <h1>[MCP] NERA BRIDGE</h1>
+  <div class="status" id="bridgeStatusText">MCP STATUS: CHECKING...</div>
 
   <div class="form-group">
-    <label for="provider">AI Provider</label>
-    <select id="provider">
-      <option value="groq">Groq (Llama 3 - Ultra Fast)</option>
-      <option value="gemini">Google Gemini (Deep Context)</option>
-      <option value="openai">OpenAI (Balanced)</option>
-    </select>
+    <label for="bridgeUrl">MCP Bridge URL</label>
+    <input type="text" id="bridgeUrl" placeholder="http://127.0.0.1:3939" value="http://127.0.0.1:3939">
   </div>
 
   <div class="form-group">
-    <label for="apiKey" id="apiKeyLabel">API Key</label>
-    <input type="password" id="apiKey" placeholder="Nhập khóa bí mật...">
+    <label for="bridgeToken">Bridge Token (Optional)</label>
+    <input type="password" id="bridgeToken" placeholder="Optional X-Nera-Token...">
   </div>
 
   <div class="form-group">
@@ -41,10 +37,10 @@
     <textarea id="customPrompt" placeholder="Ví dụ: Hãy phản biện một cách lịch sự nhưng đanh thép..."></textarea>
   </div>
 
-  <button id="saveBtn">Save Configuration</button>
+  <button id="saveBtn">Save &amp; Connect MCP</button>
 
   <div class="footer">
-    Nera Infiltration Agent v1.1.0 | <a href="#">Terminal</a>
+    Nera Zero-API-Key MCP Bridge v2.0.0
   </div>
 
   <script src="popup.js"></script>

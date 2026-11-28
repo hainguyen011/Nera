@@ -1,0 +1,19 @@
+{
+  "name": "nera-mcp",
+  "version": "2.0.0",
+  "description": "Nera AI Infiltration & Tactical Social Agent (Chrome Extension MV3 + Zero-Dependency MCP Server)",
+  "type": "module",
+  "main": "src/mcp/server.js",
+  "bin": {
+    "nera-mcp": "./src/mcp/server.js"
+  },
+  "scripts": {
+    "mcp": "node ./src/mcp/server.js",
+    "bridge": "node ./src/bridge/standalone.js",
+    "test": "node --test ./tests/mcp_server.test.js ./tests/bridge_mcp.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}

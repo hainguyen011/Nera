@@ -1,0 +1,22 @@
+[
+  {
+    "id": "session_1794282606497_i36nz",
+    "title": "chào em",
+    "agentId": "hawl",
+    "createdAt": "2026-11-10T03:50:06.497Z",
+    "updatedAt": "2026-11-10T03:51:48.957Z",
+    "messageCount": 6,
+    "isDraft": false,
+    "lastMessage": "Đã quét toàn bộ cấu trúc và phân tích bề mặt tấn công của **Nera v1.3.0** tại `D:\\I2FLabs Vietnam\\Ne"
+  },
+  {
+    "id": "direct_hawl",
+    "title": "hi em",
+    "agentId": "hawl",
+    "createdAt": "2026-11-27T17:51:32.611Z",
+    "updatedAt": "2026-11-27T17:52:43.648Z",
+    "messageCount": 2,
+    "lastMessage": "Chào Anh. **Hawl (`VOD-HAC-9X0F2E`)** đã hoàn tất Handshake và nạp xong toàn bộ quy tắc của **Nera**",
+    "isDraft": false
+  }
+]

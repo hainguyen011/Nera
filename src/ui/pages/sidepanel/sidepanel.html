@@ -17,18 +17,22 @@
       <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path>
     </svg>
     <h1>Nera Tactical Command</h1>
-    <div class="status-dot"></div>
+    <span id="mcpStatusText" style="margin-left: auto; font-size: 10px; color: #94a3b8; letter-spacing: 0.04em;">CHECKING MCP...</span>
+    <div id="mcpStatusDot" class="status-dot"></div>
   </div>
 
   <div class="app-container">
     <!-- TAB 1: COMMAND CENTER -->
     <div id="command" class="tab-pane active">
-      <div class="form-group">
-        <button id="toggleAutopilot" class="btn-save" style="width: 100%; border-radius: 8px; background: #2563eb; color: #fff; margin-bottom: 16px; display: flex; align-items: center; justify-content: center; gap: 8px; height: 38px; border: none; font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.2s;">
+      <div class="form-group" style="display: flex; gap: 8px; margin-bottom: 16px;">
+        <button id="toggleAutopilot" class="btn-save" style="flex: 1; border-radius: 8px; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border: none; font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.2s;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="autopilotIcon">
             <polygon points="5 3 19 12 5 21 5 3"></polygon>
           </svg>
           <span id="autopilotText">Start Autopilot</span>
+        </button>
+        <button id="toggleWatchMode" class="btn-save" title="Lắng nghe lướt web & tự bắt mục tiêu (hoặc bấm Alt+N)" style="flex: 1; border-radius: 8px; background: #1e293b; color: #e2e8f0; border: 1px solid rgba(59, 130, 246, 0.4); display: flex; align-items: center; justify-content: center; gap: 6px; height: 38px; font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: all 0.2s;">
+          <span id="watchModeText">Watch Browse</span>
         </button>
       </div>
 
@@ -89,12 +93,8 @@
     <div id="settings" class="tab-pane">
       <div class="settings-grid">
         <div class="form-group">
-          <label class="section-label">AI Provider</label>
-          <select id="provider">
-            <option value="groq">Groq (Llama 3)</option>
-            <option value="gemini">Google Gemini</option>
-            <option value="openai">OpenAI GPT</option>
-          </select>
+          <label class="section-label">MCP Bridge URL</label>
+          <input type="text" id="bridgeUrl" placeholder="http://127.0.0.1:3939" value="http://127.0.0.1:3939">
         </div>
 
         <div class="form-group">
@@ -107,16 +107,85 @@
           </select>
         </div>
 
-        <div class="form-group full-width">
-          <label class="section-label" id="apiKeyLabel">Authentication Key</label>
-          <input type="password" id="apiKey" placeholder="Inject tactical key...">
+        <div class="form-group">
+          <label class="section-label">Bridge Token (Optional)</label>
+          <input type="password" id="bridgeToken" placeholder="Optional X-Nera-Token...">
         </div>
 
-        <div id="modelGroup" class="form-group full-width" style="display: none;">
-          <label class="section-label">Neural Model</label>
-          <select id="model">
-            <option value="">-- Awaiting Auth --</option>
+        <div class="form-group">
+          <label class="section-label">MCP Timeout (sec)</label>
+          <input type="number" id="mcpTimeoutSec" min="10" max="300" value="90">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Autopilot Max / Session</label>
+          <input type="number" id="autopilotMaxComments" min="1" max="100" value="15">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Autopilot Skip Keywords</label>
+          <input type="text" id="autopilotBlockedTerms" placeholder="bán hàng, vay vốn, 18+">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Watch Dwell (sec)</label>
+          <input type="number" id="watchDwellSec" min="0" max="30" value="4">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Target Action</label>
+          <select id="watchAutoSubmit">
+            <option value="false" selected>Type Draft Only</option>
+            <option value="true">Auto-Send Comment</option>
           </select>
+        </div>
+
+        <div class="form-group full-width">
+          <label class="section-label">Target Keywords (Watch / Alt+N)</label>
+          <input type="text" id="watchTargetKeywords" placeholder="Để trống = bắt theo điểm dừng đọc (4s), hoặc vd: AI, MCP, dev">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Watch Dwell (sec)</label>
+          <input type="number" id="watchDwellSec" min="0" max="30" value="4">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Target Action</label>
+          <select id="watchAutoSubmit">
+            <option value="false" selected>Type Draft Only</option>
+            <option value="true">Auto-Send Comment</option>
+          </select>
+        </div>
+
+        <div class="form-group full-width">
+          <label class="section-label">Target Keywords (Watch / Alt+N)</label>
+          <input type="text" id="watchTargetKeywords" placeholder="Để trống = bắt theo điểm dừng đọc (4s), hoặc vd: AI, MCP, dev">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Watch Dwell (sec)</label>
+          <input type="number" id="watchDwellSec" min="0" max="30" value="4">
+        </div>
+
+        <div class="form-group">
+          <label class="section-label">Target Action</label>
+          <select id="watchAutoSubmit">
+            <option value="false" selected>Type Draft Only</option>
+            <option value="true">Auto-Send Comment</option>
+          </select>
+        </div>
+
+        <div class="form-group full-width">
+          <label class="section-label">Target Keywords (Watch / Alt+N)</label>
+          <input type="text" id="watchTargetKeywords" placeholder="Để trống = bắt theo điểm dừng đọc (4s), hoặc vd: AI, MCP, dev">
+        </div>
+
+        <div class="form-group full-width">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid rgba(59, 130, 246, 0.25); border-radius: 8px; background: rgba(59, 130, 246, 0.08);">
+            <span id="mcpStatusBanner" style="font-size: 11px; color: #93c5fd;">Zero-API-Key Mode: All AI via MCP Server</span>
+            <button type="button" id="testMcpBtn" style="padding: 5px 10px; font-size: 11px; border-radius: 6px; border: 1px solid rgba(59, 130, 246, 0.5); background: rgba(37, 99, 235, 0.2); color: #bfdbfe; cursor: pointer;">Test Link</button>
+          </div>
         </div>
 
         <div class="form-group">
@@ -253,7 +322,7 @@
   </div>
 
   <div class="footer">
-    <div class="footer-text">NERA INFILTRATOR v1.3.0</div>
+    <div class="footer-text">NERA MCP BRIDGE v2.0.0</div>
   </div>
 
   <script type="module" src="sidepanel.js"></script>

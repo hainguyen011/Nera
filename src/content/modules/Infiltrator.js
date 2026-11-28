@@ -9,8 +9,20 @@ export class NeraInfiltrator {
     this.observer = null;
     this.globalPersona = 'Hawl';
     this.globalStealthLevel = 'standard';
+    this.mcpTimeoutMs = 90000;
+    this.autopilotMaxComments = 15;
+    this.autopilotBlockedTerms = [];
+    this.autopilotSessionCount = 0;
     this.autopilotActive = false;
     this.autopilotProcessing = false;
+    this.watchModeActive = false;
+    this.watchDwellSec = 4;
+    this.watchTargetKeywords = [];
+    this.watchAutoSubmit = false;
+    this.watchProcessing = false;
+    this.hoveredTargetPost = null;
+    this.dwellTargetPost = null;
+    this.dwellSecondsCount = 0;
     this.init();
   }
 
@@ -20,18 +32,56 @@ export class NeraInfiltrator {
     try {
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) {
         // Initial config load
-        const result = await chrome.storage.local.get(['persona', 'stealthLevel', 'autopilotActive']);
+        const result = await chrome.storage.local.get([
+          'persona',
+          'stealthLevel',
+          'autopilotActive',
+          'mcpTimeoutMs',
+          'autopilotMaxComments',
+          'autopilotBlockedTerms',
+          'watchModeActive',
+          'watchDwellSec',
+          'watchTargetKeywords',
+          'watchAutoSubmit'
+        ]);
         if (result.persona) this.globalPersona = result.persona;
         if (result.stealthLevel) this.globalStealthLevel = result.stealthLevel;
+        if (result.mcpTimeoutMs) this.mcpTimeoutMs = Number(result.mcpTimeoutMs) || 90000;
+        if (result.autopilotMaxComments) this.autopilotMaxComments = Number(result.autopilotMaxComments) || 15;
+        if (Array.isArray(result.autopilotBlockedTerms)) this.autopilotBlockedTerms = result.autopilotBlockedTerms;
+        this.watchModeActive = Boolean(result.watchModeActive);
+        if (result.watchDwellSec !== undefined) this.watchDwellSec = Number(result.watchDwellSec);
+        if (Array.isArray(result.watchTargetKeywords)) this.watchTargetKeywords = result.watchTargetKeywords;
+        this.watchAutoSubmit = Boolean(result.watchAutoSubmit);
         this.autopilotActive = !!result.autopilotActive;
 
         // Listen for config changes
         chrome.storage.onChanged.addListener((changes) => {
           if (changes.persona) this.globalPersona = changes.persona.newValue;
           if (changes.stealthLevel) this.globalStealthLevel = changes.stealthLevel.newValue;
+          if (changes.mcpTimeoutMs) this.mcpTimeoutMs = Number(changes.mcpTimeoutMs.newValue) || 90000;
+          if (changes.autopilotMaxComments) this.autopilotMaxComments = Number(changes.autopilotMaxComments.newValue) || 15;
+          if (changes.autopilotBlockedTerms) {
+            this.autopilotBlockedTerms = Array.isArray(changes.autopilotBlockedTerms.newValue)
+              ? changes.autopilotBlockedTerms.newValue
+              : [];
+          }
+          if (changes.watchModeActive) {
+            this.watchModeActive = Boolean(changes.watchModeActive.newValue);
+            this.dwellSecondsCount = 0;
+            this.dwellTargetPost = null;
+          }
+          if (changes.watchDwellSec) this.watchDwellSec = Number(changes.watchDwellSec.newValue);
+          if (changes.watchTargetKeywords) {
+            this.watchTargetKeywords = Array.isArray(changes.watchTargetKeywords.newValue)
+              ? changes.watchTargetKeywords.newValue
+              : [];
+          }
+          if (changes.watchAutoSubmit) this.watchAutoSubmit = Boolean(changes.watchAutoSubmit.newValue);
           if (changes.autopilotActive) {
             this.autopilotActive = !!changes.autopilotActive.newValue;
             if (this.autopilotActive) {
+              this.autopilotSessionCount = 0;
               document.querySelectorAll('[data-nera-autopilot-processed="true"]').forEach(el => {
                 delete el.dataset.neraAutopilotProcessed;
               });
@@ -39,6 +89,69 @@ export class NeraInfiltrator {
             }
           }
         });
+
+        chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+          if (message?.type === 'NERA_SCAN_VISIBLE_POSTS') {
+            sendResponse({
+              ...this.captureVisiblePosts(),
+              autopilotActive: this.autopilotActive,
+              watchModeActive: this.watchModeActive
+            });
+            return false;
+          }
+          if (message?.type === 'NERA_DEPLOY_COMMENT') {
+            this.handleRemoteDeploy(message.payload || {})
+              .then((res) => sendResponse(res))
+              .catch((err) => sendResponse({ success: false, error: err?.message || 'Deploy failed' }));
+            return true;
+          }
+          if (message?.type === 'NERA_SET_AUTOPILOT') {
+            const p = message.payload || {};
+            if (p.resetCounter) this.autopilotSessionCount = 0;
+            if (typeof p.maxComments === 'number' && p.maxComments > 0) this.autopilotMaxComments = Math.round(p.maxComments);
+            if (Array.isArray(p.blockedTerms)) this.autopilotBlockedTerms = p.blockedTerms;
+            if (p.persona) this.globalPersona = p.persona;
+            if (typeof p.enabled === 'boolean') {
+              this.autopilotActive = p.enabled;
+              if (this.autopilotActive) {
+                document.querySelectorAll('[data-nera-autopilot-processed="true"]').forEach(el => {
+                  delete el.dataset.neraAutopilotProcessed;
+                });
+                this.startAutopilotLoop();
+              }
+            }
+            sendResponse({
+              success: true,
+              autopilotActive: this.autopilotActive,
+              autopilotSessionCount: this.autopilotSessionCount,
+              autopilotMaxComments: this.autopilotMaxComments
+            });
+            return false;
+          }
+          if (message?.type === 'NERA_SET_WATCH_MODE') {
+            const p = message.payload || {};
+            if (typeof p.enabled === 'boolean') this.watchModeActive = p.enabled;
+            if (typeof p.dwellSec === 'number' && p.dwellSec >= 0) this.watchDwellSec = Math.round(p.dwellSec);
+            if (typeof p.autoSubmit === 'boolean') this.watchAutoSubmit = p.autoSubmit;
+            if (Array.isArray(p.watchKeywords)) this.watchTargetKeywords = p.watchKeywords;
+            if (p.persona) this.globalPersona = p.persona;
+            this.dwellSecondsCount = 0;
+            this.dwellTargetPost = null;
+            sendResponse({
+              success: true,
+              watchModeActive: this.watchModeActive,
+              watchDwellSec: this.watchDwellSec,
+              watchAutoSubmit: this.watchAutoSubmit
+            });
+            return false;
+          }
+        });
+
+        // Keep MV3 service worker linked to Antigravity MCP Bridge while browsing
+        this.safeSendMessage({ type: 'EXTENSION_KEEPALIVE' });
+        setInterval(() => {
+          this.safeSendMessage({ type: 'EXTENSION_KEEPALIVE' });
+        }, 20000);
       }
     } catch (e) {
       console.warn("[NERA] Storage context lost.", e);
@@ -46,6 +159,7 @@ export class NeraInfiltrator {
 
     this.setupObserver();
     this.scanExisting();
+    this.setupBrowseWatcher();
 
     // Tactical Pulse: Periodic deep scan for late-rendering posts or missed targets
     setInterval(() => this.scanExisting(), 3000);
@@ -485,14 +599,18 @@ export class NeraInfiltrator {
     }
   }
 
-  synthesizePayload(post, intent, persona, btn, box, editor, footer, anchoredBtn, userHint = "") {
+  synthesizePayload(post, intent, persona, btn, box, editor, footer, anchoredBtn, userHint = "", options = {}) {
     if (!btn) return;
     btn.disabled = true;
-    btn.innerHTML = `<span class="nera-spinner"></span> Synthesizing...`;
+    btn.dataset.state = 'pending';
+    btn.innerHTML = `<span class="nera-spinner"></span> Awaiting MCP AI...`;
     
     // Advanced Context Extraction using DataMiner
     const mode = btn.getRootNode().host.classList.contains('mode-comment') ? 'COMMENT' : 'POST';
     const postData = this.NeraDataMiner.extract(post, mode);
+    if (!post.dataset.neraTargetId) {
+      post.dataset.neraTargetId = `nera-post-${Date.now().toString(36)}`;
+    }
     
     const scanOverlays = [];
     const imageUrls = [];
@@ -534,6 +652,11 @@ export class NeraInfiltrator {
     this.safeSendMessage({
       type: "ANALYZE_POST",
       content: prompt,
+      postData: postData,
+      targetId: post.dataset.neraTargetId,
+      triggerSignal: options.triggerSignal || 'manual',
+      autoDeploy: Boolean(options.autoDeploy),
+      autoSubmit: typeof options.autoSubmit === 'boolean' ? options.autoSubmit : undefined,
       intent: intent,
       persona: persona,
       userHint: userHint,
@@ -548,7 +671,11 @@ export class NeraInfiltrator {
         btn.innerHTML = `<span>Launch Payload</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
         btn.dataset.state = 'ready';
 
+        if (response.autoDeploy && !options.skipAutoDeploy) {
+          this.executeDeployment(post, response.comment, btn, anchoredBtn, Boolean(response.autoSubmit));
+        }
       } else {
+        btn.dataset.state = 'failed';
         btn.innerHTML = `<span>Retry Synthesis</span>`;
         if (response && response.error) {
           this.sendLog(`Synthesis failed: ${response.error}`, "error");
@@ -1077,15 +1204,19 @@ export class NeraInfiltrator {
             target.querySelector('div[aria-label*="Bình luận"]') ||
             target.querySelector('div[aria-label*="Comment"]');
             
-          this.synthesizePayload(target, "auto", this.globalPersona, mainBtn, null, editor, footer, anchoredBtn, "");
+          this.synthesizePayload(target, "auto", this.globalPersona, mainBtn, null, editor, footer, anchoredBtn, "", { skipAutoDeploy: true });
 
-          // 5. Wait for Synthesis to become 'ready'
+          // 5. Wait for Synthesis to become 'ready' (or 'failed'), aligned with MCP Bridge timeout
           let synthSuccess = false;
-          for (let waitSec = 0; waitSec < 20; waitSec++) {
+          const maxWaitSec = Math.max(20, Math.ceil((this.mcpTimeoutMs || 90000) / 1000));
+          for (let waitSec = 0; waitSec < maxWaitSec; waitSec++) {
             await new Promise(r => setTimeout(r, 1000));
             if (!this.autopilotActive) break;
             if (mainBtn.dataset.state === 'ready') {
               synthSuccess = true;
+              break;
+            }
+            if (mainBtn.dataset.state === 'failed') {
               break;
             }
           }
@@ -1107,7 +1238,17 @@ export class NeraInfiltrator {
           const deploySuccess = await this.executeGhostTyping(target, editor.innerText, true, anchoredBtn, mainBtn);
 
           if (deploySuccess) {
-            this.sendLog("Deployment successful. Comment posted.", "success");
+            this.autopilotSessionCount++;
+            this.sendLog(`Deployment successful (${this.autopilotSessionCount}/${this.autopilotMaxComments}). Comment posted.`, "success");
+            if (this.autopilotSessionCount >= this.autopilotMaxComments) {
+              this.sendLog(`Session cap reached (${this.autopilotMaxComments}). Autopilot stopping safely.`, "warning");
+              this.autopilotActive = false;
+              if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+                chrome.storage.local.set({ autopilotActive: false }).catch(() => {});
+              }
+              if (closeBtn) closeBtn.click();
+              break;
+            }
           } else {
             this.sendLog("Deployment failed. Skipping target.", "error");
           }
@@ -1212,6 +1353,20 @@ export class NeraInfiltrator {
       // Autopilot only comments on main posts, skip comments
       if (el.dataset.neraMode === 'COMMENT') continue;
 
+      // Skip if the post contains any user-defined blocked keyword
+      if (Array.isArray(this.autopilotBlockedTerms) && this.autopilotBlockedTerms.length > 0) {
+        const lowerPostText = (el.innerText || '').toLowerCase();
+        const hitTerm = this.autopilotBlockedTerms.find((term) => {
+          const clean = String(term || '').trim().toLowerCase();
+          return clean && lowerPostText.includes(clean);
+        });
+        if (hitTerm) {
+          this.sendLog(`Skipping post: matches blocked keyword "${hitTerm}".`, "warning");
+          el.dataset.neraAutopilotProcessed = 'true';
+          continue;
+        }
+      }
+
       // Skip if the user has already commented on this post (prevent duplicate comments)
       if (currentUserName && this.hasUserCommented(el, currentUserName)) {
         this.sendLog("Skipping post: User has already commented on this thread.", "warning");
@@ -1234,6 +1389,308 @@ export class NeraInfiltrator {
       return el;
     }
     return null;
+  }
+
+  setupBrowseWatcher() {
+    document.addEventListener('mouseover', (e) => {
+      const targetEl = e.target?.closest?.('[data-nera-infiltrated="true"]');
+      if (targetEl) this.hoveredTargetPost = targetEl;
+    }, { passive: true });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.altKey && (e.key === 'n' || e.key === 'N')) {
+        e.preventDefault();
+        const target = this.hoveredTargetPost && document.contains(this.hoveredTargetPost)
+          ? this.hoveredTargetPost
+          : this.findCenterViewportPost();
+        if (target) {
+          this.sendLog('[TARGET LOCK] Alt+N captured post -> sending to Antigravity...', 'ai');
+          this.triggerTargetLockedComment(target, 'manual_target_lock');
+        }
+      }
+    });
+
+    setInterval(() => {
+      if (!this.watchModeActive || this.autopilotActive || this.watchProcessing) return;
+      const candidate = this.findCenterViewportPost();
+      if (!candidate || candidate.dataset.neraWatchProcessed === 'true') {
+        if (!candidate) {
+          this.dwellTargetPost = null;
+          this.dwellSecondsCount = 0;
+        }
+        return;
+      }
+      if (candidate !== this.dwellTargetPost) {
+        this.dwellTargetPost = candidate;
+        this.dwellSecondsCount = 0;
+        return;
+      }
+      this.dwellSecondsCount += 1;
+
+      const lowerText = (candidate.innerText || '').toLowerCase();
+      if (Array.isArray(this.autopilotBlockedTerms) && this.autopilotBlockedTerms.some((t) => t && lowerText.includes(String(t).trim().toLowerCase()))) {
+        candidate.dataset.neraWatchProcessed = 'true';
+        return;
+      }
+      const userName = this.getCurrentUserName();
+      if (userName && this.hasUserCommented(candidate, userName)) {
+        candidate.dataset.neraWatchProcessed = 'true';
+        return;
+      }
+
+      const requiredDwell = Math.max(1, Number(this.watchDwellSec) || 4);
+      if (Array.isArray(this.watchTargetKeywords) && this.watchTargetKeywords.length > 0) {
+        const hitTarget = this.watchTargetKeywords.find((kw) => kw && lowerText.includes(String(kw).trim().toLowerCase()));
+        if (hitTarget && this.dwellSecondsCount >= Math.min(2, requiredDwell)) {
+          this.sendLog(`[WATCH] Keyword "${hitTarget}" locked -> Antigravity thinking...`, 'ai');
+          this.triggerTargetLockedComment(candidate, 'keyword_match');
+        }
+        return;
+      }
+      if (this.watchDwellSec > 0 && this.dwellSecondsCount >= requiredDwell) {
+        this.sendLog(`[WATCH] Focused target (${requiredDwell}s) -> Antigravity thinking...`, 'ai');
+        this.triggerTargetLockedComment(candidate, 'target_dwell');
+      }
+    }, 1000);
+  }
+
+  setupBrowseWatcher() {
+    document.addEventListener('mouseover', (e) => {
+      const targetEl = e.target?.closest?.('[data-nera-infiltrated="true"]');
+      if (targetEl) this.hoveredTargetPost = targetEl;
+    }, { passive: true });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.altKey && (e.key === 'n' || e.key === 'N')) {
+        e.preventDefault();
+        const target = this.hoveredTargetPost && document.contains(this.hoveredTargetPost)
+          ? this.hoveredTargetPost
+          : this.findCenterViewportPost();
+        if (target) {
+          this.sendLog('[TARGET LOCK] Alt+N captured post -> sending to Antigravity...', 'ai');
+          this.triggerTargetLockedComment(target, 'manual_target_lock');
+        }
+      }
+    });
+
+    setInterval(() => {
+      if (!this.watchModeActive || this.autopilotActive || this.watchProcessing) return;
+      const candidate = this.findCenterViewportPost();
+      if (!candidate || candidate.dataset.neraWatchProcessed === 'true') {
+        if (!candidate) {
+          this.dwellTargetPost = null;
+          this.dwellSecondsCount = 0;
+        }
+        return;
+      }
+      if (candidate !== this.dwellTargetPost) {
+        this.dwellTargetPost = candidate;
+        this.dwellSecondsCount = 0;
+        return;
+      }
+      this.dwellSecondsCount += 1;
+
+      const lowerText = (candidate.innerText || '').toLowerCase();
+      if (Array.isArray(this.autopilotBlockedTerms) && this.autopilotBlockedTerms.some((t) => t && lowerText.includes(String(t).trim().toLowerCase()))) {
+        candidate.dataset.neraWatchProcessed = 'true';
+        return;
+      }
+      const userName = this.getCurrentUserName();
+      if (userName && this.hasUserCommented(candidate, userName)) {
+        candidate.dataset.neraWatchProcessed = 'true';
+        return;
+      }
+
+      const requiredDwell = Math.max(1, Number(this.watchDwellSec) || 4);
+      if (Array.isArray(this.watchTargetKeywords) && this.watchTargetKeywords.length > 0) {
+        const hitTarget = this.watchTargetKeywords.find((kw) => kw && lowerText.includes(String(kw).trim().toLowerCase()));
+        if (hitTarget && this.dwellSecondsCount >= Math.min(2, requiredDwell)) {
+          this.sendLog(`[WATCH] Keyword "${hitTarget}" locked -> Antigravity thinking...`, 'ai');
+          this.triggerTargetLockedComment(candidate, 'keyword_match');
+        }
+        return;
+      }
+      if (this.watchDwellSec > 0 && this.dwellSecondsCount >= requiredDwell) {
+        this.sendLog(`[WATCH] Focused target (${requiredDwell}s) -> Antigravity thinking...`, 'ai');
+        this.triggerTargetLockedComment(candidate, 'target_dwell');
+      }
+    }, 1000);
+  }
+
+  findCenterViewportPost() {
+    const candidates = Array.from(document.querySelectorAll('[data-nera-infiltrated="true"]'))
+      .filter((el) => el.offsetWidth > 50 && el.offsetHeight > 50 && el.dataset.neraMode !== 'COMMENT');
+    const viewportCenter = window.innerHeight / 2;
+    let bestEl = null;
+    let bestDist = Infinity;
+    for (const el of candidates) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 80 || rect.top > window.innerHeight - 80) continue;
+      const visibleHeight = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+      if (visibleHeight < 120) continue;
+      const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEl = el;
+      }
+    }
+    return bestEl;
+  }
+
+  triggerTargetLockedComment(post, signalType = 'target_dwell') {
+    if (!post || this.watchProcessing) return;
+    this.watchProcessing = true;
+    post.dataset.neraWatchProcessed = 'true';
+
+    const prevOutline = post.style.outline;
+    const prevOffset = post.style.outlineOffset;
+    post.style.outline = '2px solid rgba(59, 130, 246, 0.85)';
+    post.style.outlineOffset = '4px';
+
+    if (!post.dataset.neraTargetId) post.dataset.neraTargetId = `nera-post-${Date.now().toString(36)}`;
+    const postData = this.NeraDataMiner.extract(post, post.dataset.neraMode || 'POST');
+    const prompt = `CONTEXT: ${location.hostname} (${postData.mode})\nAUTHOR: ${postData.author}\nCONTENT: ${postData.content}\nPERSONA: ${this.globalPersona}\nSIGNAL: ${signalType}`;
+
+    this.safeSendMessage({
+      type: 'ANALYZE_POST',
+      content: prompt,
+      postData,
+      targetId: post.dataset.neraTargetId,
+      triggerSignal: signalType,
+      autoDeploy: true,
+      autoSubmit: this.watchAutoSubmit,
+      intent: 'auto',
+      persona: this.globalPersona
+    }, async (response) => {
+      try {
+        if (response && response.success && response.comment) {
+          post.style.outline = '2px solid rgba(16, 185, 129, 0.9)';
+          await this.executeGhostTyping(post, response.comment, Boolean(response.autoSubmit), null, null);
+        } else {
+          post.style.outline = '2px solid rgba(239, 68, 68, 0.8)';
+        }
+      } finally {
+        this.watchProcessing = false;
+        this.dwellSecondsCount = 0;
+        setTimeout(() => {
+          post.style.outline = prevOutline;
+          post.style.outlineOffset = prevOffset;
+        }, 2500);
+      }
+    });
+  }
+
+  findCenterViewportPost() {
+    const candidates = Array.from(document.querySelectorAll('[data-nera-infiltrated="true"]'))
+      .filter((el) => el.offsetWidth > 50 && el.offsetHeight > 50 && el.dataset.neraMode !== 'COMMENT');
+    const viewportCenter = window.innerHeight / 2;
+    let bestEl = null;
+    let bestDist = Infinity;
+    for (const el of candidates) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 80 || rect.top > window.innerHeight - 80) continue;
+      const visibleHeight = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+      if (visibleHeight < 120) continue;
+      const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestEl = el;
+      }
+    }
+    return bestEl;
+  }
+
+  triggerTargetLockedComment(post, signalType = 'target_dwell') {
+    if (!post || this.watchProcessing) return;
+    this.watchProcessing = true;
+    post.dataset.neraWatchProcessed = 'true';
+
+    const prevOutline = post.style.outline;
+    const prevOffset = post.style.outlineOffset;
+    post.style.outline = '2px solid rgba(59, 130, 246, 0.85)';
+    post.style.outlineOffset = '4px';
+
+    if (!post.dataset.neraTargetId) post.dataset.neraTargetId = `nera-post-${Date.now().toString(36)}`;
+    const postData = this.NeraDataMiner.extract(post, post.dataset.neraMode || 'POST');
+    const prompt = `CONTEXT: ${location.hostname} (${postData.mode})\nAUTHOR: ${postData.author}\nCONTENT: ${postData.content}\nPERSONA: ${this.globalPersona}\nSIGNAL: ${signalType}`;
+
+    this.safeSendMessage({
+      type: 'ANALYZE_POST',
+      content: prompt,
+      postData,
+      targetId: post.dataset.neraTargetId,
+      triggerSignal: signalType,
+      autoDeploy: true,
+      autoSubmit: this.watchAutoSubmit,
+      intent: 'auto',
+      persona: this.globalPersona
+    }, async (response) => {
+      try {
+        if (response && response.success && response.comment) {
+          post.style.outline = '2px solid rgba(16, 185, 129, 0.9)';
+          await this.executeGhostTyping(post, response.comment, Boolean(response.autoSubmit), null, null);
+        } else {
+          post.style.outline = '2px solid rgba(239, 68, 68, 0.8)';
+        }
+      } finally {
+        this.watchProcessing = false;
+        this.dwellSecondsCount = 0;
+        setTimeout(() => {
+          post.style.outline = prevOutline;
+          post.style.outlineOffset = prevOffset;
+        }, 2500);
+      }
+    });
+  }
+
+  captureVisiblePosts() {
+    const candidates = Array.from(document.querySelectorAll('[data-nera-infiltrated="true"]'))
+      .filter((el) => el.offsetWidth > 50 && el.offsetHeight > 50)
+      .slice(0, 8);
+
+    const posts = candidates.map((el, idx) => {
+      if (!el.dataset.neraTargetId) {
+        el.dataset.neraTargetId = `nera-post-${idx + 1}`;
+      }
+      const mode = el.dataset.neraMode || 'POST';
+      const extracted = this.NeraDataMiner.extract(el, mode);
+      return {
+        targetId: el.dataset.neraTargetId,
+        mode: extracted.mode,
+        author: extracted.author,
+        type: extracted.type,
+        modality: extracted.modality,
+        content: (extracted.content || '').slice(0, 1200),
+        metrics: extracted.metrics
+      };
+    });
+
+    return { success: true, url: location.href, count: posts.length, posts };
+  }
+
+  async handleRemoteDeploy(payload = {}) {
+    const text = String(payload.text || '').trim();
+    if (!text) return { success: false, error: 'Missing comment text.' };
+
+    const targetId = payload.targetId ? String(payload.targetId) : '';
+    const target = targetId
+      ? document.querySelector(`[data-nera-target-id="${targetId}"]`)
+      : document.querySelector('[data-nera-infiltrated="true"]');
+
+    if (!target) {
+      return { success: false, error: 'No matching target post found on page.' };
+    }
+
+    const prevStealth = this.globalStealthLevel;
+    if (payload.stealthLevel) {
+      this.globalStealthLevel = payload.stealthLevel;
+    }
+    try {
+      const ok = await this.executeGhostTyping(target, text, Boolean(payload.autoSubmit), null, null);
+      return { success: Boolean(ok), targetId: target.dataset.neraTargetId || null };
+    } finally {
+      this.globalStealthLevel = prevStealth;
+    }
   }
 
   sendLog(message, status) {
