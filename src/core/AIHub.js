@@ -1,6 +1,27 @@
 /**
- * AIHub - Multi-Provider Orchestrator (With Sentiment Support)
+ * AIHub - Multi-Provider Orchestrator (With Sentiment Support & Key Isolation)
  */
+export function redactApiSecrets(text, secretKey = '') {
+  let out = String(text ?? '');
+  if (secretKey && String(secretKey).trim().length >= 4) {
+    out = out.split(String(secretKey).trim()).join('[REDACTED_KEY]');
+  }
+  return out
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED_KEY]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[REDACTED_KEY]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_KEY]')
+    .replace(/\bgsk_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_KEY]')
+    .replace(/\bAIza[0-9A-Za-z_-]{12,}\b/g, '[REDACTED_KEY]');
+}
+
+function normalizeGeminiModel(modelId) {
+  const raw = String(modelId || 'models/gemini-2.5-flash').trim();
+  if (!/^(models\/)?[a-zA-Z0-9._-]+$/.test(raw)) {
+    throw new Error('Invalid Gemini model identifier.');
+  }
+  return raw.startsWith('models/') ? raw : `models/${raw}`;
+}
+
 export const AIHub = {
   async callProvider(content, config, systemPrompt, tone = "natural", style = "casual") {
     const userPrompt = `TASK: Generate a high-quality Facebook comment.
@@ -70,7 +91,7 @@ export const AIHub = {
 
       throw new Error("Empty or invalid AI response structure");
     } catch (e) {
-      console.error("Critical AI Parse Error:", e, "Raw response:", responseText);
+      console.error("Critical AI Parse Error:", redactApiSecrets(e?.message || e, config?.apiKey));
       return {
         comment: "[Tactical Error] AI response incomplete. Vui lòng thử lại.",
         sentiment: { pos: 0, neg: 0, sar: 0, ser: 1 }
@@ -89,13 +110,13 @@ export const AIHub = {
         break;
       case 'groq':
       default:
-        responseText = await this.callGroq(userPrompt, systemPrompt, config.apiKey, config.model);
+        responseText = await this.callGroq(userPrompt, systemPrompt, config.apiKey, config.model, forceJson);
         break;
     }
     return responseText;
   },
 
-  async callGroq(userPrompt, systemPrompt, apiKey, modelId) {
+  async callGroq(userPrompt, systemPrompt, apiKey, modelId, forceJson = true) {
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -110,10 +131,12 @@ export const AIHub = {
         ],
         temperature: 0.3,
         max_tokens: 200,
-        response_format: { type: "json_object" }
+        ...(forceJson ? { response_format: { type: "json_object" } } : {})
       })
+    }).catch((err) => {
+      throw new Error(redactApiSecrets(err?.message || 'Groq connection failed', apiKey));
     });
-    return this.getChatCompletionText(response);
+    return this.getChatCompletionText(response, apiKey);
   },
 
   async callOpenAI(userPrompt, systemPrompt, apiKey, modelId, forceJson = true) {
@@ -133,37 +156,47 @@ export const AIHub = {
         max_tokens: 500,
         response_format: forceJson ? { type: "json_object" } : undefined
       })
+    }).catch((err) => {
+      throw new Error(redactApiSecrets(err?.message || 'OpenAI connection failed', apiKey));
     });
-    return this.getChatCompletionText(response);
+    return this.getChatCompletionText(response, apiKey);
   },
 
   async callGemini(userPrompt, systemPrompt, apiKey, modelId, forceJson = true) {
-    const targetModel = modelId || "models/gemini-2.5-flash";
-    const url = `https://generativelanguage.googleapis.com/v1beta/${targetModel}:generateContent?key=${apiKey}`;
+    const targetModel = normalizeGeminiModel(modelId);
+    const url = `https://generativelanguage.googleapis.com/v1beta/${targetModel}:generateContent`;
 
     const response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": String(apiKey || '')
+      },
       body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: String(systemPrompt || '') }]
+        },
         contents: [{
-          parts: [{ text: `SYSTEM: ${systemPrompt}\n\nUSER: ${userPrompt}${forceJson ? "\n\nIMPORTANT: START YOUR RESPONSE WITH {" : ""}` }]
+          parts: [{ text: `${userPrompt}${forceJson ? "\n\nIMPORTANT: Respond with valid JSON starting with {" : ""}` }]
         }],
         generationConfig: {
           temperature: 0.3,
-          maxOutputTokens: 5000
+          maxOutputTokens: 5000,
+          ...(forceJson ? { responseMimeType: "application/json" } : {})
         }
       })
+    }).catch((err) => {
+      throw new Error(redactApiSecrets(err?.message || 'Gemini connection failed', apiKey));
     });
 
     if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.error?.message || "Gemini link severed.");
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(redactApiSecrets(errorData.error?.message || `Gemini link severed (HTTP ${response.status}).`, apiKey));
     }
 
     const data = await response.json();
 
     if (!data.candidates || !data.candidates[0] || !data.candidates[0].content) {
-      // Check for safety blocks
       if (data.promptFeedback?.blockReason) {
         throw new Error(`Payload blocked: ${data.promptFeedback.blockReason}`);
       }
@@ -173,10 +206,10 @@ export const AIHub = {
     return data.candidates[0].content.parts[0].text.trim();
   },
 
-  async getChatCompletionText(response) {
+  async getChatCompletionText(response, apiKey = '') {
     if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.error?.message || "Lỗi kết nối tới AI Provider.");
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(redactApiSecrets(errorData.error?.message || `AI Provider HTTP ${response.status}`, apiKey));
     }
     const data = await response.json();
     return data.choices[0].message.content.trim();

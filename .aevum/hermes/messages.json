@@ -81,6 +81,48 @@
       "traceId": "direct_hawl",
       "id": "msg-1795801963647-upug",
       "timestamp": "12:52:43 AM"
+    },
+    {
+      "sender": {
+        "type": "user",
+        "name": "master"
+      },
+      "content": "Tiếp tục update nera nhé",
+      "traceId": "direct_hawl",
+      "id": "msg-1795838274289-knry",
+      "timestamp": "10:57:54 AM"
+    },
+    {
+      "sender": {
+        "type": "agent",
+        "name": "hawl"
+      },
+      "content": "Đã rà soát toàn bộ bề mặt tấn công, vá các lỗ hổng bảo mật và dọn sạch code trùng lặp trong đợt nâng cấp **Nera v2.0.0**:\n\n### 1. API Key Isolation & Vault Hardening\n- **[AIHub.js](file:///D:/I2FLabs%20Vietnam/Nera/src/core/AIHub.js)**:\n  - Loại bỏ việc truyền API key qua URL query string (`?key=...`) của Gemini; chuyển sang header `x-goog-api-key`, kiểm tra `modelId` hợp lệ và dùng `responseMimeType: \"application/json\"` khi `forceJson = true`.\n  - Bổ sung `redactApiSecrets()` để tẩy sạch API key / `Bearer` token khỏi thông báo lỗi và log.\n- **[VaultStore.js](file:///D:/I2FLabs%20Vietnam/Nera/src/core/VaultStore.js)**:\n  - Thêm `resolveVaultPath()` chặn path traversal (`..`, đường dẫn tuyệt đối) và ký tự null.\n  - Chặn prototype pollution (`__proto__`, `constructor`, `prototype`) qua `normalizeThreadId()` và `Object.create(null)` trong `getThreadHistory` / `appendThreadHistory`.\n  - Thêm `maskSecret()` và `getMaskedConfig()`.\n\n### 2. Prompt Injection Guard, Schema & Persona Parity\n- **[PersonaEngine.js](file:///D:/I2FLabs%20Vietnam/Nera/src/core/PersonaEngine.js)**:\n  - Nâng cấp `sanitizeUntrustedInput()`: loại bỏ control/zero-width characters, thẻ giả mạo (`<system>`, `<assistant>`, `<untrusted_social_post>`, ...) và các directive marker (`[AGENT FORGE MISSION DATA]`, `[TACTICAL INTENT]`, `[USER DIRECTION]`, ...).\n  - Đồng bộ đủ 9 persona mặc định (bổ sung `Investigative`, `Stealth`, `Hype`, `Analytical` vào `NERA_DEFAULT_PERSONAS`) và thêm preset `human` cho `buildGhostTypingPlan()`.\n- **[NeraMcpServer.js](file:///D:/I2FLabs%20Vietnam/Nera/src/mcp/NeraMcpServer.js)**:\n  - Cập nhật `enum` persona trong `nera_synthesize_payload` khớp 9 persona + `Custom`.\n  - Bọc `JSON.parse` trong `nera_suggest_intents` bằng fallback `raw_fallback`, và áp dụng `redactApiSecrets()` tại catch-all lỗi tool.\n\n### 3. Loopback HTTP Bridge Hardening\n- **[McpBrowserBridge.js](file:///D:/I2FLabs%20Vietnam/Nera/src/bridge/McpBrowserBridge.js)**:\n  - Siết `isAllowedHostHeader()` (từ chối request thiếu `Host`), mặc định `Access-Control-Allow-Origin: null` (không fallback `*`), bổ sung `Vary: Origin` và `X-Content-Type-Options: nosniff`.\n  - Hỗ trợ allowlist `NERA_ALLOWED_EXTENSION_IDS` (`allowedExtensionIds`) và so sánh `X-Nera-Token` bằng `crypto.timingSafeEqual`.\n  - Lọc `tabUrl` / `imageUrls` chỉ cho phép `http:` / `https:` (chặn `javascript:`, `data:`, `file:`), sanitize `targetId` và ép rào `<untrusted_social_post>` trong `createTask()`.\n\n### 4. Dọn Duplicate Code, DOM XSS & Selector Injection trên Extension\n- **[sidepanel.html](file:///D:/I2FLabs%20Vietnam/Nera/src/ui/pages/sidepanel/sidepanel.html)** & **[popup.html](file:///D:/I2FLabs%20Vietnam/Nera/src/ui/pages/popup/popup.html)**: Xóa 2 block Watch Mode bị nhân bản trùng ID (`watchDwellSec`, `watchAutoSubmit`, `watchTargetKeywords`) trong SidePanel; đồng bộ đủ 9 persona trong Popup.\n- **[SidePanelManager.js](file:///D:/I2FLabs%20Vietnam/Nera/src/ui/SidePanelManager.js)** & **[Templates.js](file:///D:/I2FLabs%20Vietnam/Nera/src/content/modules/Templates.js)**: Chuyển `addLog()` và `renderProfiles()` sang tạo DOM bằng `textContent` để triệt tiêu DOM XSS; escape HTML cho badge trong `getConsoleHTML()`.\n- **[Infiltrator.js](file:///D:/I2FLabs%20Vietnam/Nera/src/content/modules/Infiltrator.js)**: Gộp `findInputNear` trùng lặp, xóa các bản khai báo trùng của `setupBrowseWatcher`, `findCenterViewportPost`, `triggerTargetLockedComment`, và thay `querySelector('[data-nera-target-id=\"...\"]')` bằng đối chiếu `dataset.neraTargetId` trực tiếp để chặn selector injection.\n\n### 5. Kiểm chứng\n- Đã bổ sung regression tests trong [mcp_server.test.js](file:///D:/I2FLabs%20Vietnam/Nera/tests/mcp_server.test.js) và [bridge_mcp.test.js](file:///D:/I2FLabs%20Vietnam/Nera/tests/bridge_mcp.test.js).\n- Chạy `npm test`: **11/11 tests pass** (`fail 0`, `skipped 0`).\n- Chạy `node --check` trên toàn bộ 9 file `.js` đã sửa (`Infiltrator.js`, `SidePanelManager.js`, `Templates.js`, `background.js`, `AIHub.js`, `VaultStore.js`, `PersonaEngine.js`, `McpBrowserBridge.js`, `NeraMcpServer.js`): **ALL_SYNTAX_OK**.",
+      "traceId": "direct_hawl",
+      "id": "msg-1795838624068-ic4l",
+      "timestamp": "11:03:44 AM"
+    },
+    {
+      "sender": {
+        "type": "user",
+        "name": "master"
+      },
+      "content": "Nghiên cứu tính năng trả lời tin nhắn tự động luôn nha",
+      "traceId": "direct_hawl",
+      "id": "msg-1795838694252-7uds",
+      "timestamp": "11:04:54 AM"
+    }
+  ],
+  "session_1795838241358_7ddlm": [
+    {
+      "sender": {
+        "type": "agent",
+        "name": "anton"
+      },
+      "content": "Chào **Chủ nhân**.\n\nQuy trình Handshake với Aevum OS đã hoàn tất (`ARC-ANTON-F711` — **Anton** đã trực tuyến trong không gian `WayToConnect`). Toàn bộ hệ thống điều phối Swarm và quy tắc O-DDD đã sẵn sàng.\n\nChủ nhân muốn tôi bắt đầu từ đâu hôm nay?",
+      "traceId": "session_1795838241358_7ddlm",
+      "id": "msg-1795838304951-1wtq",
+      "timestamp": "10:58:24 AM"
     }
   ]
 }

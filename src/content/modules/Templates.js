@@ -1,9 +1,20 @@
 /**
  * Nera Content Templates - HTML Template Logic
  */
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 export const NeraTemplates = {
     getConsoleHTML(persona, intent, mode = 'POST') {
         const label = mode === 'COMMENT' ? 'NERA REPLY' : 'NERA POST';
+        const safePersona = escapeHtml(persona);
+        const safeIntent = escapeHtml(intent);
         return `
       <div class="nera-toggle-trigger">
         <span>${label}</span>
@@ -75,8 +86,8 @@ export const NeraTemplates = {
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
             </button>
             <div class="tactical-badges">
-              <div class="badge badge-persona">${persona}</div>
-              <div class="badge badge-intent">${intent}</div>
+              <div class="badge badge-persona">${safePersona}</div>
+              <div class="badge badge-intent">${safeIntent}</div>
             </div>
           </div>
 

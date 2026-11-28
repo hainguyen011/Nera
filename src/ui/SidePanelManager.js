@@ -278,10 +278,21 @@ export const SidePanelManager = {
   },
 
   addLog(text, status = 'info') {
+    if (!this.elements.logContainer) return;
     const logEntry = document.createElement('div');
     const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const colors = { success: '#34d399', error: '#f87171', ai: '#60a5fa', info: '#94a3b8' };
-    logEntry.innerHTML = `<span style="color: rgba(255,255,255,0.2)">[${time}]</span> <span style="color: ${colors[status] || '#ccc'}">${text}</span>`;
+    const colors = { success: '#34d399', error: '#f87171', warning: '#fbbf24', ai: '#60a5fa', info: '#94a3b8' };
+
+    const timeSpan = document.createElement('span');
+    timeSpan.style.color = 'rgba(255,255,255,0.2)';
+    timeSpan.textContent = `[${time}] `;
+
+    const msgSpan = document.createElement('span');
+    msgSpan.style.color = colors[status] || '#ccc';
+    msgSpan.textContent = String(text ?? '');
+
+    logEntry.appendChild(timeSpan);
+    logEntry.appendChild(msgSpan);
     this.elements.logContainer.appendChild(logEntry);
     this.elements.logContainer.scrollTop = this.elements.logContainer.scrollHeight;
   },
@@ -321,23 +332,42 @@ export const SidePanelManager = {
     if (!this.elements.profileList) return;
     this.elements.profileList.innerHTML = '';
     if (profiles.length === 0) {
-      this.elements.profileList.innerHTML = '<div style="color: #444; font-size: 11px; font-style: italic;">No agents forged yet.</div>';
+      const empty = document.createElement('div');
+      empty.style.cssText = 'color: #444; font-size: 11px; font-style: italic;';
+      empty.textContent = 'No agents forged yet.';
+      this.elements.profileList.appendChild(empty);
       return;
     }
 
     profiles.forEach(p => {
       const item = document.createElement('div');
       item.style.cssText = `background: ${p.id === activeId ? 'rgba(59, 130, 246, 0.1)' : 'rgba(255, 255, 255, 0.02)'}; border: 1px solid ${p.id === activeId ? 'var(--primary)' : 'var(--border)'}; border-radius: 8px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; cursor: pointer; transition: all 0.2s;`;
-      item.innerHTML = `
-        <div style="flex: 1;">
-          <div style="font-size: 12px; font-weight: 600; color: ${p.id === activeId ? 'var(--primary)' : 'var(--text)'}">${p.name}</div>
-          <div style="font-size: 9px; color: var(--text-muted);">${p.target} | ${p.formality}</div>
-        </div>
-        <button class="delete-profile" data-id="${p.id}" style="background: transparent; border: none; color: #f87171; cursor: pointer; padding: 4px;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-        </button>`;
+
+      const infoWrap = document.createElement('div');
+      infoWrap.style.flex = '1';
+
+      const nameDiv = document.createElement('div');
+      nameDiv.style.cssText = `font-size: 12px; font-weight: 600; color: ${p.id === activeId ? 'var(--primary)' : 'var(--text)'}`;
+      nameDiv.textContent = String(p.name || '');
+
+      const metaDiv = document.createElement('div');
+      metaDiv.style.cssText = 'font-size: 9px; color: var(--text-muted);';
+      metaDiv.textContent = `${p.target || 'general'} | ${p.formality || 'natural'}`;
+
+      infoWrap.appendChild(nameDiv);
+      infoWrap.appendChild(metaDiv);
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'delete-profile';
+      delBtn.dataset.id = String(p.id || '');
+      delBtn.style.cssText = 'background: transparent; border: none; color: #f87171; cursor: pointer; padding: 4px;';
+      delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+
+      item.appendChild(infoWrap);
+      item.appendChild(delBtn);
+
       item.onclick = (e) => { if (!e.target.closest('.delete-profile')) this.activateProfile(p); };
-      item.querySelector('.delete-profile').onclick = async (e) => { e.stopPropagation(); await this.deleteProfile(p.id); };
+      delBtn.onclick = async (e) => { e.stopPropagation(); await this.deleteProfile(p.id); };
       this.elements.profileList.appendChild(item);
     });
   },

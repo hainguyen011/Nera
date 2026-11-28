@@ -7,9 +7,31 @@ import * as os from 'node:os';
  * Mirrors Chrome Extension StorageManager (profiles, per-thread history, provider config, dispatch queue)
  * using safe path checks and masked secret retrieval.
  */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function maskSecret(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.length <= 8) return '***';
+  return `${raw.slice(0, 4)}...${raw.slice(-4)}`;
+}
+
 export class VaultStore {
   constructor(vaultDir) {
     this.vaultDir = path.resolve(vaultDir || process.env.NERA_VAULT_DIR || path.join(os.homedir(), '.nera'));
+  }
+
+  resolveVaultPath(fileName) {
+    const cleanName = String(fileName || '').trim();
+    if (!cleanName || cleanName.includes('\0') || path.isAbsolute(cleanName)) {
+      throw new Error('Invalid vault file name.');
+    }
+    const resolved = path.resolve(this.vaultDir, cleanName);
+    const rel = path.relative(this.vaultDir, resolved);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error(`Path traversal rejected for "${cleanName}".`);
+    }
+    return resolved;
   }
 
   ensureDir() {
@@ -17,7 +39,7 @@ export class VaultStore {
   }
 
   readJson(fileName, fallback) {
-    const filePath = path.join(this.vaultDir, fileName);
+    const filePath = this.resolveVaultPath(fileName);
     if (!fs.existsSync(filePath)) return fallback;
     try {
       return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -28,7 +50,7 @@ export class VaultStore {
 
   writeJson(fileName, data) {
     this.ensureDir();
-    const filePath = path.join(this.vaultDir, fileName);
+    const filePath = this.resolveVaultPath(fileName);
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
   }
 
@@ -81,15 +103,29 @@ export class VaultStore {
     return deleted;
   }
 
+  normalizeThreadId(threadId) {
+    const cleanId = String(threadId || 'default').trim().slice(0, 128) || 'default';
+    return FORBIDDEN_KEYS.has(cleanId) ? `safe_${cleanId}` : cleanId;
+  }
+
   getThreadHistory(threadId) {
     const all = this.readJson('history.json', {});
-    const cleanId = String(threadId || 'default').trim();
-    return Array.isArray(all[cleanId]) ? all[cleanId] : [];
+    if (!all || typeof all !== 'object' || Array.isArray(all)) return [];
+    const cleanId = this.normalizeThreadId(threadId);
+    return Object.hasOwn(all, cleanId) && Array.isArray(all[cleanId]) ? all[cleanId] : [];
   }
 
   appendThreadHistory(threadId, entry) {
-    const all = this.readJson('history.json', {});
-    const cleanId = String(threadId || 'default').trim();
+    const raw = this.readJson('history.json', {});
+    const all = Object.create(null);
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [key, val] of Object.entries(raw)) {
+        if (!FORBIDDEN_KEYS.has(key) && Array.isArray(val)) {
+          all[key] = val;
+        }
+      }
+    }
+    const cleanId = this.normalizeThreadId(threadId);
     const list = Array.isArray(all[cleanId]) ? all[cleanId] : [];
     list.push({ ...entry, timestamp: Date.now() });
     all[cleanId] = list.slice(-10);
@@ -130,6 +166,19 @@ export class VaultStore {
       persona: overrides.persona || saved.persona || 'Hawl',
       tone: overrides.tone || saved.tone || 'supportive',
       style: overrides.style || saved.style || 'casual'
+    };
+  }
+
+  getMaskedConfig(overrides = {}) {
+    const cfg = this.resolveRuntimeConfig(overrides);
+    return {
+      provider: cfg.provider,
+      model: cfg.model || null,
+      hasApiKey: Boolean(cfg.apiKey),
+      apiKeyMasked: maskSecret(cfg.apiKey),
+      persona: cfg.persona,
+      tone: cfg.tone,
+      style: cfg.style
     };
   }
 }

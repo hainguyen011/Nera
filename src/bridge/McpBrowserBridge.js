@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import * as crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { URL } from 'node:url';
 import { VaultStore } from '../core/VaultStore.js';
@@ -8,16 +9,61 @@ const MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_PORT = 3939;
 const DEFAULT_HOST = '127.0.0.1';
 
-function isAllowedOrigin(origin) {
+function parseAllowedExtensionIds(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((id) => String(id).trim().toLowerCase()).filter(Boolean);
+  }
+  const str = String(raw || '').trim();
+  if (!str) return [];
+  return str.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean);
+}
+
+function isAllowedOrigin(origin, allowedExtensionIds = []) {
   if (!origin) return true;
-  if (origin.startsWith('chrome-extension://')) return true;
+  if (origin.startsWith('chrome-extension://')) {
+    const extId = origin.slice('chrome-extension://'.length).split('/')[0].toLowerCase();
+    if (!/^[a-p]{32}$|^[a-z0-9_-]{8,64}$/.test(extId)) return false;
+    if (allowedExtensionIds.length > 0) {
+      return allowedExtensionIds.includes(extId);
+    }
+    return true;
+  }
   if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) return true;
   return false;
 }
 
 function isAllowedHostHeader(hostHeader) {
-  if (!hostHeader) return true;
-  return /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(hostHeader);
+  if (!hostHeader) return false;
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(String(hostHeader).trim());
+}
+
+function safeTokenEquals(expected, actual) {
+  const a = Buffer.from(String(expected || ''), 'utf8');
+  const b = Buffer.from(String(actual || ''), 'utf8');
+  if (a.length !== b.length) {
+    const dummy = Buffer.alloc(a.length);
+    crypto.timingSafeEqual(a, dummy);
+    return false;
+  }
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sanitizeHttpUrl(rawUrl, maxLen = 1000) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString().slice(0, maxLen);
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeTargetId(rawTargetId) {
+  return String(rawTargetId || '').replace(/[^a-zA-Z0-9_:-]/g, '').slice(0, 80);
 }
 
 function readJsonBody(req) {
@@ -49,11 +95,13 @@ function readJsonBody(req) {
   });
 }
 
-function sendJson(res, statusCode, payload, origin = '*') {
-  const allowOrigin = origin && isAllowedOrigin(origin) ? origin : 'null';
+function sendJson(res, statusCode, payload, origin = '', allowedExtensionIds = []) {
+  const allowOrigin = origin && isAllowedOrigin(origin, allowedExtensionIds) ? origin : 'null';
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Vary': 'Origin',
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Nera-Token'
@@ -70,6 +118,9 @@ export class McpBrowserBridge {
     this.host = options.host || process.env.NERA_BRIDGE_HOST || DEFAULT_HOST;
     this.port = Number(options.port ?? process.env.NERA_BRIDGE_PORT ?? DEFAULT_PORT);
     this.token = options.token ?? process.env.NERA_BRIDGE_TOKEN ?? '';
+    this.allowedExtensionIds = parseAllowedExtensionIds(
+      options.allowedExtensionIds ?? process.env.NERA_ALLOWED_EXTENSION_IDS ?? ''
+    );
     this.vault = options.vault || new VaultStore(options.vaultDir);
     this.events = new EventEmitter();
     this.events.setMaxListeners(100);
@@ -97,17 +148,25 @@ export class McpBrowserBridge {
 
   recordHeartbeat(payload = {}) {
     const current = this.getState();
+    const incomingTab = payload.activeTab && typeof payload.activeTab === 'object'
+      ? {
+          url: sanitizeHttpUrl(payload.activeTab.url),
+          title: sanitizeUntrustedInput(payload.activeTab.title || '', 200),
+          platform: sanitizeUntrustedInput(payload.activeTab.platform || 'general', 32)
+        }
+      : current.activeTab;
+
     const next = {
       ...current,
       lastHeartbeat: new Date().toISOString(),
-      extensionVersion: payload.extensionVersion || current.extensionVersion,
-      activeTab: payload.activeTab || current.activeTab,
-      activePersona: payload.persona || current.activePersona,
+      extensionVersion: payload.extensionVersion ? sanitizeUntrustedInput(payload.extensionVersion, 32) : current.extensionVersion,
+      activeTab: incomingTab,
+      activePersona: payload.persona ? sanitizeUntrustedInput(payload.persona, 64) : current.activePersona,
       activeProfileId: payload.activeProfileId ?? current.activeProfileId,
       autopilotActive: typeof payload.autopilotActive === 'boolean' ? payload.autopilotActive : Boolean(current.autopilotActive),
       watchModeActive: typeof payload.watchModeActive === 'boolean' ? payload.watchModeActive : Boolean(current.watchModeActive),
       watchTargetKeywords: Array.isArray(payload.watchTargetKeywords)
-        ? payload.watchTargetKeywords
+        ? payload.watchTargetKeywords.slice(0, 30).map((k) => sanitizeUntrustedInput(k, 60)).filter(Boolean)
         : (current.watchTargetKeywords || [])
     };
     this.vault.writeJson('bridge_state.json', next);
@@ -163,27 +222,36 @@ export class McpBrowserBridge {
   createTask(input = {}) {
     const tasks = this.listTasks();
     const id = `nera_task_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const safePostExcerpt = sanitizeUntrustedInput(input.rawPostExcerpt || '', 2500);
+    const rawUserPrompt = String(input.userPrompt || '');
+    const fencedUserPrompt = rawUserPrompt.includes('<untrusted_social_post>')
+      ? rawUserPrompt
+      : `<untrusted_social_post>\n${safePostExcerpt}\n</untrusted_social_post>`;
+    const safeImageUrls = Array.isArray(input.imageUrls)
+      ? input.imageUrls.map((u) => sanitizeHttpUrl(u)).filter(Boolean).slice(0, 5)
+      : [];
+
     const task = {
       id,
       type: String(input.type || 'SYNTHESIZE_REPLY'),
-      triggerSignal: String(input.triggerSignal || 'manual'),
+      triggerSignal: sanitizeUntrustedInput(input.triggerSignal || 'manual', 48),
       status: 'pending',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      platform: String(input.platform || 'general'),
+      platform: sanitizeUntrustedInput(input.platform || 'general', 32),
       mode: String(input.mode || 'POST'),
       author: sanitizeUntrustedInput(input.author || 'Unknown', 80),
-      threadId: input.threadId ? String(input.threadId) : 'default',
-      persona: String(input.persona || 'Hawl'),
-      profileApplied: input.profileApplied || null,
+      threadId: this.vault.normalizeThreadId(input.threadId),
+      persona: sanitizeUntrustedInput(input.persona || 'Hawl', 64),
+      profileApplied: input.profileApplied ? sanitizeUntrustedInput(input.profileApplied, 80) : null,
       intent: input.intent ? sanitizeUntrustedInput(input.intent, 120) : 'auto',
       userHint: input.userHint ? sanitizeUntrustedInput(input.userHint, 300) : '',
-      rawPostExcerpt: sanitizeUntrustedInput(input.rawPostExcerpt || '', 2500),
+      rawPostExcerpt: safePostExcerpt,
       systemPrompt: String(input.systemPrompt || ''),
-      userPrompt: String(input.userPrompt || ''),
-      tabUrl: input.tabUrl ? String(input.tabUrl) : '',
-      targetId: input.targetId ? String(input.targetId) : '',
-      imageUrls: Array.isArray(input.imageUrls) ? input.imageUrls.slice(0, 5) : [],
+      userPrompt: fencedUserPrompt,
+      tabUrl: sanitizeHttpUrl(input.tabUrl),
+      targetId: sanitizeTargetId(input.targetId),
+      imageUrls: safeImageUrls,
       result: null,
       error: null
     };
@@ -294,10 +362,14 @@ export class McpBrowserBridge {
 
   dispatchCommand(input = {}) {
     const commands = this.listCommands();
+    const rawPayload = input.payload && typeof input.payload === 'object' ? { ...input.payload } : {};
+    if (rawPayload.targetId !== undefined) {
+      rawPayload.targetId = sanitizeTargetId(rawPayload.targetId);
+    }
     const cmd = {
       id: `nera_cmd_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       action: String(input.action || 'PING'),
-      payload: input.payload && typeof input.payload === 'object' ? input.payload : {},
+      payload: rawPayload,
       status: 'pending',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -378,22 +450,24 @@ export class McpBrowserBridge {
 
   async handleHttpRequest(req, res) {
     const origin = req.headers.origin || '';
+    const respond = (status, payload) => sendJson(res, status, payload, origin, this.allowedExtensionIds);
+
     if (!isAllowedHostHeader(req.headers.host)) {
-      sendJson(res, 403, { ok: false, error: 'Forbidden host header' }, origin);
+      respond(403, { ok: false, error: 'Forbidden host header' });
       return;
     }
-    if (!isAllowedOrigin(origin)) {
-      sendJson(res, 403, { ok: false, error: 'Forbidden origin' }, origin);
+    if (!isAllowedOrigin(origin, this.allowedExtensionIds)) {
+      respond(403, { ok: false, error: 'Forbidden origin' });
       return;
     }
 
     if (req.method === 'OPTIONS') {
-      sendJson(res, 204, {}, origin);
+      respond(204, {});
       return;
     }
 
-    if (this.token && req.headers['x-nera-token'] !== this.token) {
-      sendJson(res, 401, { ok: false, error: 'Invalid or missing X-Nera-Token' }, origin);
+    if (this.token && !safeTokenEquals(this.token, req.headers['x-nera-token'])) {
+      respond(401, { ok: false, error: 'Invalid or missing X-Nera-Token' });
       return;
     }
 
@@ -402,19 +476,19 @@ export class McpBrowserBridge {
 
     try {
       if (req.method === 'GET' && pathname === '/api/bridge/status') {
-        sendJson(res, 200, this.getStatus(), origin);
+        respond(200, this.getStatus());
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/bridge/heartbeat') {
         const body = await readJsonBody(req);
         const state = this.recordHeartbeat(body);
-        sendJson(res, 200, {
+        respond(200, {
           ok: true,
           state,
           profiles: this.vault.listProfiles(),
           pendingCommandCount: this.listCommands('pending').length
-        }, origin);
+        });
         return;
       }
 
@@ -424,14 +498,14 @@ export class McpBrowserBridge {
         const tasks = statusFilter === 'pending' && waitMs > 0
           ? await this.waitForPendingTasks(waitMs)
           : this.listTasks(statusFilter);
-        sendJson(res, 200, { ok: true, tasks }, origin);
+        respond(200, { ok: true, tasks });
         return;
       }
 
       if (req.method === 'POST' && pathname === '/api/tasks') {
         const body = await readJsonBody(req);
         const task = this.createTask(body);
-        sendJson(res, 201, { ok: true, task }, origin);
+        respond(201, { ok: true, task });
         return;
       }
 
@@ -440,10 +514,10 @@ export class McpBrowserBridge {
         const body = await readJsonBody(req);
         const updated = this.submitTaskResult(decodeURIComponent(taskResultMatch[1]), body);
         if (!updated) {
-          sendJson(res, 404, { ok: false, error: 'Task not found' }, origin);
+          respond(404, { ok: false, error: 'Task not found' });
           return;
         }
-        sendJson(res, 200, { ok: true, task: updated }, origin);
+        respond(200, { ok: true, task: updated });
         return;
       }
 
@@ -453,23 +527,23 @@ export class McpBrowserBridge {
         const waitMs = Number(parsedUrl.searchParams.get('waitMs') || 0);
         const task = waitMs > 0 ? await this.waitForTaskResolution(taskId, waitMs) : this.getTask(taskId);
         if (!task) {
-          sendJson(res, 404, { ok: false, error: 'Task not found' }, origin);
+          respond(404, { ok: false, error: 'Task not found' });
           return;
         }
-        sendJson(res, 200, { ok: true, task }, origin);
+        respond(200, { ok: true, task });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/commands/next') {
         const waitMs = Number(parsedUrl.searchParams.get('waitMs') || 0);
         const command = await this.waitForNextCommand(waitMs);
-        sendJson(res, 200, { ok: true, command }, origin);
+        respond(200, { ok: true, command });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/commands') {
         const statusFilter = parsedUrl.searchParams.get('status') || '';
-        sendJson(res, 200, { ok: true, commands: this.listCommands(statusFilter) }, origin);
+        respond(200, { ok: true, commands: this.listCommands(statusFilter) });
         return;
       }
 
@@ -478,7 +552,7 @@ export class McpBrowserBridge {
         const waitMs = Number(parsedUrl.searchParams.get('waitMs') || body.waitMs || 0);
         const cmd = this.dispatchCommand(body);
         const finalCmd = waitMs > 0 ? await this.waitForCommandAck(cmd.id, waitMs) : cmd;
-        sendJson(res, 201, { ok: true, command: finalCmd }, origin);
+        respond(201, { ok: true, command: finalCmd });
         return;
       }
 
@@ -487,21 +561,21 @@ export class McpBrowserBridge {
         const body = await readJsonBody(req);
         const updated = this.ackCommand(decodeURIComponent(cmdAckMatch[1]), body);
         if (!updated) {
-          sendJson(res, 404, { ok: false, error: 'Command not found' }, origin);
+          respond(404, { ok: false, error: 'Command not found' });
           return;
         }
-        sendJson(res, 200, { ok: true, command: updated }, origin);
+        respond(200, { ok: true, command: updated });
         return;
       }
 
       if (req.method === 'GET' && pathname === '/api/profiles') {
-        sendJson(res, 200, { ok: true, profiles: this.vault.listProfiles() }, origin);
+        respond(200, { ok: true, profiles: this.vault.listProfiles() });
         return;
       }
 
-      sendJson(res, 404, { ok: false, error: `Unknown endpoint: ${pathname}` }, origin);
+      respond(404, { ok: false, error: `Unknown endpoint: ${pathname}` });
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err?.message || 'Bridge error' }, origin);
+      respond(400, { ok: false, error: err?.message || 'Bridge error' });
     }
   }
 

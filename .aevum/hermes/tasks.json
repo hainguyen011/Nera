@@ -31,31 +31,31 @@
   {
     "id": "direct_hawl",
     "prompt": "Giao tiếp nhóm/trực tiếp",
-    "status": "success",
+    "status": "running",
     "agentId": "hawl",
     "createdAt": "2026-11-27T17:51:32.615Z",
-    "updatedAt": "2026-11-27T17:52:43.669Z",
+    "updatedAt": "2026-11-28T04:04:54.253Z",
     "spaceId": "W_coding",
     "workspacePath": "D:/I2FLabs Vietnam/Nera",
     "telemetry": {
-      "turnCount": 1,
+      "turnCount": 3,
       "toolCallsCount": 0,
       "lastConceptVector": {
         "CONCEPT_RESEARCH_DEEP": 0,
         "CONCEPT_ENGINEERING_EXEC": 0,
-        "CONCEPT_PERSONA_RULES": 0.3,
+        "CONCEPT_PERSONA_RULES": 0,
         "CONCEPT_SYSTEM_OBSERVE": 0,
         "CONCEPT_SQUAD_COLLAB": 0
       },
       "currentWeights": {
-        "wPersona": 0.137565,
-        "wKnowledge": 0.214315,
-        "wMemory": 0.20293999999999998,
-        "wExecution": 0.26899000000000006,
-        "wExpansion": 0.17618999999999999
+        "wPersona": 0.1266705,
+        "wKnowledge": 0.2081455,
+        "wMemory": 0.220058,
+        "wExecution": 0.2700430000000001,
+        "wExpansion": 0.175083
       },
-      "dominantConcept": "CONCEPT_PERSONA_RULES",
-      "updatedAt": "2026-11-27T17:51:33.422Z"
+      "dominantConcept": "CONCEPT_ENGINEERING_EXEC",
+      "updatedAt": "2026-11-28T03:57:54.519Z"
     }
   }
 ]

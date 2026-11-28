@@ -866,38 +866,43 @@ export class NeraInfiltrator {
   }
 
   /**
-   * Specialized search for inputs near a target element with indentation support
+   * Specialized search for inputs near a target element with subtree, sibling, and indentation support
    */
   findInputNear(target, selectors) {
+    for (const s of selectors) {
+      const el = target.querySelector(s);
+      if (el) return el;
+    }
+
+    const parent = target.parentElement;
+    if (parent) {
+      for (const s of selectors) {
+        const el = parent.querySelector(s);
+        if (el) return el;
+      }
+    }
+
     const rect = target.getBoundingClientRect();
     const allEditors = Array.from(document.querySelectorAll(selectors.join(',')));
-    
-    // Weight candidates by location: Below target AND indented (further right)
-    const candidates = allEditors.filter(el => {
+
+    const indentedCandidates = allEditors.filter(el => {
       const r = el.getBoundingClientRect();
-      const isBelow = r.top > rect.top - 10;
-      const isIndented = r.left > rect.left;
-      const isNear = Math.abs(r.top - rect.bottom) < 500;
-      return isBelow && isNear;
+      return r.top > rect.top - 10 && r.left > rect.left && Math.abs(r.top - rect.bottom) < 500;
     });
 
-    if (candidates.length === 0) {
-      // Relaxed search if no indented found
-      return allEditors.filter(el => {
-        const r = el.getBoundingClientRect();
-        return r.top > rect.top - 50 && r.top < rect.bottom + 500 && Math.abs(r.left - rect.left) < 500;
-      }).sort((a, b) => {
-        const distA = Math.abs(a.getBoundingClientRect().top - rect.bottom);
-        const distB = Math.abs(b.getBoundingClientRect().top - rect.bottom);
-        return distA - distB;
+    if (indentedCandidates.length > 0) {
+      return indentedCandidates.sort((a, b) => {
+        return Math.abs(a.getBoundingClientRect().top - rect.bottom) - Math.abs(b.getBoundingClientRect().top - rect.bottom);
       })[0];
     }
 
-    return candidates.sort((a, b) => {
-      const aRect = a.getBoundingClientRect();
-      const bRect = b.getBoundingClientRect();
-      // Prioritize the one closest to the bottom of the target
-      return Math.abs(aRect.top - rect.bottom) - Math.abs(bRect.top - rect.bottom);
+    const nearbyCandidates = allEditors.filter(el => {
+      const r = el.getBoundingClientRect();
+      return r.top > rect.top - 50 && r.top < rect.bottom + 500 && Math.abs(r.left - rect.left) < 500;
+    });
+
+    return nearbyCandidates.sort((a, b) => {
+      return Math.abs(a.getBoundingClientRect().top - rect.bottom) - Math.abs(b.getBoundingClientRect().top - rect.bottom);
     })[0];
   }
 
@@ -934,42 +939,6 @@ export class NeraInfiltrator {
       }
     }
     return input;
-  }
-
-  /**
-   * New specialized search for inputs near a target element
-   */
-  findInputNear(target, selectors) {
-    // 1. Check inside target subtree
-    for (const s of selectors) {
-      const el = target.querySelector(s);
-      if (el) return el;
-    }
-
-    // 2. Check nearby siblings or immediate parent container
-    const parent = target.parentElement;
-    if (parent) {
-      for (const s of selectors) {
-        const el = parent.querySelector(s);
-        if (el) return el;
-      }
-    }
-
-    // 3. Proximity-based global search
-    const rect = target.getBoundingClientRect();
-    const allEditors = Array.from(document.querySelectorAll(selectors.join(',')));
-    
-    const candidates = allEditors.filter(el => {
-      const r = el.getBoundingClientRect();
-      // Editor should be below or very close to the target
-      return r.top > rect.top - 50 && r.top < rect.bottom + 500 && Math.abs(r.left - rect.left) < 500;
-    });
-
-    return candidates.sort((a, b) => {
-      const distA = Math.abs(a.getBoundingClientRect().top - rect.bottom);
-      const distB = Math.abs(b.getBoundingClientRect().top - rect.bottom);
-      return distA - distB;
-    })[0];
   }
 
   closePopup() {
@@ -1454,132 +1423,6 @@ export class NeraInfiltrator {
     }, 1000);
   }
 
-  setupBrowseWatcher() {
-    document.addEventListener('mouseover', (e) => {
-      const targetEl = e.target?.closest?.('[data-nera-infiltrated="true"]');
-      if (targetEl) this.hoveredTargetPost = targetEl;
-    }, { passive: true });
-
-    document.addEventListener('keydown', (e) => {
-      if (e.altKey && (e.key === 'n' || e.key === 'N')) {
-        e.preventDefault();
-        const target = this.hoveredTargetPost && document.contains(this.hoveredTargetPost)
-          ? this.hoveredTargetPost
-          : this.findCenterViewportPost();
-        if (target) {
-          this.sendLog('[TARGET LOCK] Alt+N captured post -> sending to Antigravity...', 'ai');
-          this.triggerTargetLockedComment(target, 'manual_target_lock');
-        }
-      }
-    });
-
-    setInterval(() => {
-      if (!this.watchModeActive || this.autopilotActive || this.watchProcessing) return;
-      const candidate = this.findCenterViewportPost();
-      if (!candidate || candidate.dataset.neraWatchProcessed === 'true') {
-        if (!candidate) {
-          this.dwellTargetPost = null;
-          this.dwellSecondsCount = 0;
-        }
-        return;
-      }
-      if (candidate !== this.dwellTargetPost) {
-        this.dwellTargetPost = candidate;
-        this.dwellSecondsCount = 0;
-        return;
-      }
-      this.dwellSecondsCount += 1;
-
-      const lowerText = (candidate.innerText || '').toLowerCase();
-      if (Array.isArray(this.autopilotBlockedTerms) && this.autopilotBlockedTerms.some((t) => t && lowerText.includes(String(t).trim().toLowerCase()))) {
-        candidate.dataset.neraWatchProcessed = 'true';
-        return;
-      }
-      const userName = this.getCurrentUserName();
-      if (userName && this.hasUserCommented(candidate, userName)) {
-        candidate.dataset.neraWatchProcessed = 'true';
-        return;
-      }
-
-      const requiredDwell = Math.max(1, Number(this.watchDwellSec) || 4);
-      if (Array.isArray(this.watchTargetKeywords) && this.watchTargetKeywords.length > 0) {
-        const hitTarget = this.watchTargetKeywords.find((kw) => kw && lowerText.includes(String(kw).trim().toLowerCase()));
-        if (hitTarget && this.dwellSecondsCount >= Math.min(2, requiredDwell)) {
-          this.sendLog(`[WATCH] Keyword "${hitTarget}" locked -> Antigravity thinking...`, 'ai');
-          this.triggerTargetLockedComment(candidate, 'keyword_match');
-        }
-        return;
-      }
-      if (this.watchDwellSec > 0 && this.dwellSecondsCount >= requiredDwell) {
-        this.sendLog(`[WATCH] Focused target (${requiredDwell}s) -> Antigravity thinking...`, 'ai');
-        this.triggerTargetLockedComment(candidate, 'target_dwell');
-      }
-    }, 1000);
-  }
-
-  findCenterViewportPost() {
-    const candidates = Array.from(document.querySelectorAll('[data-nera-infiltrated="true"]'))
-      .filter((el) => el.offsetWidth > 50 && el.offsetHeight > 50 && el.dataset.neraMode !== 'COMMENT');
-    const viewportCenter = window.innerHeight / 2;
-    let bestEl = null;
-    let bestDist = Infinity;
-    for (const el of candidates) {
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom < 80 || rect.top > window.innerHeight - 80) continue;
-      const visibleHeight = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
-      if (visibleHeight < 120) continue;
-      const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestEl = el;
-      }
-    }
-    return bestEl;
-  }
-
-  triggerTargetLockedComment(post, signalType = 'target_dwell') {
-    if (!post || this.watchProcessing) return;
-    this.watchProcessing = true;
-    post.dataset.neraWatchProcessed = 'true';
-
-    const prevOutline = post.style.outline;
-    const prevOffset = post.style.outlineOffset;
-    post.style.outline = '2px solid rgba(59, 130, 246, 0.85)';
-    post.style.outlineOffset = '4px';
-
-    if (!post.dataset.neraTargetId) post.dataset.neraTargetId = `nera-post-${Date.now().toString(36)}`;
-    const postData = this.NeraDataMiner.extract(post, post.dataset.neraMode || 'POST');
-    const prompt = `CONTEXT: ${location.hostname} (${postData.mode})\nAUTHOR: ${postData.author}\nCONTENT: ${postData.content}\nPERSONA: ${this.globalPersona}\nSIGNAL: ${signalType}`;
-
-    this.safeSendMessage({
-      type: 'ANALYZE_POST',
-      content: prompt,
-      postData,
-      targetId: post.dataset.neraTargetId,
-      triggerSignal: signalType,
-      autoDeploy: true,
-      autoSubmit: this.watchAutoSubmit,
-      intent: 'auto',
-      persona: this.globalPersona
-    }, async (response) => {
-      try {
-        if (response && response.success && response.comment) {
-          post.style.outline = '2px solid rgba(16, 185, 129, 0.9)';
-          await this.executeGhostTyping(post, response.comment, Boolean(response.autoSubmit), null, null);
-        } else {
-          post.style.outline = '2px solid rgba(239, 68, 68, 0.8)';
-        }
-      } finally {
-        this.watchProcessing = false;
-        this.dwellSecondsCount = 0;
-        setTimeout(() => {
-          post.style.outline = prevOutline;
-          post.style.outlineOffset = prevOffset;
-        }, 2500);
-      }
-    });
-  }
-
   findCenterViewportPost() {
     const candidates = Array.from(document.querySelectorAll('[data-nera-infiltrated="true"]'))
       .filter((el) => el.offsetWidth > 50 && el.offsetHeight > 50 && el.dataset.neraMode !== 'COMMENT');
@@ -1672,9 +1515,9 @@ export class NeraInfiltrator {
     const text = String(payload.text || '').trim();
     if (!text) return { success: false, error: 'Missing comment text.' };
 
-    const targetId = payload.targetId ? String(payload.targetId) : '';
+    const targetId = payload.targetId ? String(payload.targetId).trim() : '';
     const target = targetId
-      ? document.querySelector(`[data-nera-target-id="${targetId}"]`)
+      ? Array.from(document.querySelectorAll('[data-nera-target-id]')).find((el) => el.dataset.neraTargetId === targetId)
       : document.querySelector('[data-nera-infiltrated="true"]');
 
     if (!target) {

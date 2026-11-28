@@ -32,8 +32,8 @@
   "energy": {
     "provider": "Google",
     "apiKeyId": "AN_GROQ_KEY",
-    "model": "Gemini 4 Hydrogen High",
-    "cliModel": "Gemini 4 Hydrogen High"
+    "model": "Gemini 4 Hydrogen (XHigh) High",
+    "cliModel": "Gemini 4 Hydrogen (XHigh) High"
   },
   "capabilities": [
     "Offensive Security Auditing",
@@ -107,6 +107,6 @@
   "user_modified": true,
   "id": "hawl",
   "isActive": true,
-  "cliModel": "Gemini 4 Hydrogen High",
+  "cliModel": "Gemini 4 Hydrogen (XHigh) High",
   "casual_role": "Chuyên gia Thẩm định Bảo mật & Quản trị Rủi ro Mạng"
 }

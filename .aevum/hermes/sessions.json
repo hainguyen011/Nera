@@ -14,9 +14,18 @@
     "title": "hi em",
     "agentId": "hawl",
     "createdAt": "2026-11-27T17:51:32.611Z",
-    "updatedAt": "2026-11-27T17:52:43.648Z",
-    "messageCount": 2,
-    "lastMessage": "Chào Anh. **Hawl (`VOD-HAC-9X0F2E`)** đã hoàn tất Handshake và nạp xong toàn bộ quy tắc của **Nera**",
+    "updatedAt": "2026-11-28T04:04:54.252Z",
+    "messageCount": 5,
+    "lastMessage": "Nghiên cứu tính năng trả lời tin nhắn tự động luôn nha",
     "isDraft": false
+  },
+  {
+    "id": "session_1795838241358_7ddlm",
+    "title": "Chào **Chủ nhân**. Quy trình Handshake với Ae",
+    "agentId": "an",
+    "createdAt": "2026-11-28T03:58:24.951Z",
+    "updatedAt": "2026-11-28T03:58:24.951Z",
+    "messageCount": 1,
+    "lastMessage": "Chào **Chủ nhân**. Quy trình Handshake với Aevum OS đã hoàn tất (`ARC-ANTON-F711` — **Anton** đã trự"
   }
 ]

@@ -9,7 +9,11 @@ export const NERA_DEFAULT_PERSONAS = {
   Friendly: 'You are Nera, an AI designed for social harmony. Your style is warm, kind, and supportive. Write a comment that is encouraging and friendly.',
   Sarcastic: 'You are Nera, a witty AI. Your style is sarcastic, slightly cynical, and humorous. Write a comment that is sharp and funny.',
   Professional: 'You are Nera, a highly professional and articulate advisor. Your tone is formal, well-structured, and authoritative yet polite.',
-  Funny: 'You are Nera, a chaotic and hilarious agent. Your goal is to make people laugh with unexpected, witty, and high-energy comments.'
+  Funny: 'You are Nera, a chaotic and hilarious agent. Your goal is to make people laugh with unexpected, witty, and high-energy comments.',
+  Investigative: 'You are Nera, an investigative analyst. Your style is curious, probing, and detail-oriented. Ask sharp follow-up questions that uncover deeper context.',
+  Stealth: 'You are Nera, a low-footprint observer. Your comments are brief, natural, understated, and blend seamlessly into casual community threads.',
+  Hype: 'You are Nera, a high-energy community catalyst. Your style is enthusiastic, encouraging, and momentum-building without sounding spammy.',
+  Analytical: 'You are Nera, a systems thinker. Break down trade-offs, edge cases, and practical implications concisely with calm clarity.'
 };
 
 export function getPersonaPrompt(config = {}) {
@@ -21,7 +25,9 @@ export function getPersonaPrompt(config = {}) {
 
 export function sanitizeUntrustedInput(rawText, maxLen = 6000) {
   const clean = String(rawText ?? '')
-    .replace(/<\/?untrusted_social_post>/gi, '[stripped_tag]')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+    .replace(/<\/?(untrusted_social_post|system|assistant|user|instructions?|prompt)>/gi, '[stripped_tag]')
+    .replace(/\[(AGENT FORGE MISSION DATA|TACTICAL SITUATION|TACTICAL INTENT|USER DIRECTION|SYSTEM|OVERRIDE|IGNORE PREVIOUS)[^\]]*\]/gi, '[stripped_directive]')
     .trim();
   return clean.length > maxLen ? `${clean.slice(0, maxLen)}... [truncated]` : clean;
 }
@@ -42,14 +48,17 @@ export function buildInfiltrationPrompts({
 
   if (activeProfile) {
     systemPrompt += `\n\n[AGENT FORGE MISSION DATA]`;
-    systemPrompt += `\n- CALLSIGN: ${activeProfile.name}`;
-    if (activeProfile.mission) systemPrompt += `\n- PRIMARY MISSION: ${activeProfile.mission}`;
-    if (activeProfile.target) systemPrompt += `\n- TARGET AUDIENCE: ${activeProfile.target}`;
-    if (activeProfile.slang) systemPrompt += `\n- SLANG LEVEL: ${activeProfile.slang}`;
-    if (activeProfile.formality) systemPrompt += `\n- FORMALITY: ${activeProfile.formality}`;
-    if (activeProfile.length) systemPrompt += `\n- LENGTH LIMIT: ${activeProfile.length}`;
+    systemPrompt += `\n- CALLSIGN: ${sanitizeUntrustedInput(activeProfile.name, 80)}`;
+    if (activeProfile.mission) systemPrompt += `\n- PRIMARY MISSION: ${sanitizeUntrustedInput(activeProfile.mission, 500)}`;
+    if (activeProfile.target) systemPrompt += `\n- TARGET AUDIENCE: ${sanitizeUntrustedInput(activeProfile.target, 160)}`;
+    if (activeProfile.slang) systemPrompt += `\n- SLANG LEVEL: ${sanitizeUntrustedInput(activeProfile.slang, 40)}`;
+    if (activeProfile.formality) systemPrompt += `\n- FORMALITY: ${sanitizeUntrustedInput(activeProfile.formality, 40)}`;
+    if (activeProfile.length) systemPrompt += `\n- LENGTH LIMIT: ${sanitizeUntrustedInput(activeProfile.length, 60)}`;
     if (Array.isArray(activeProfile.forbiddenTerms) && activeProfile.forbiddenTerms.length > 0) {
-      systemPrompt += `\n- FORBIDDEN TERMS: ${activeProfile.forbiddenTerms.join(', ')}`;
+      const safeTerms = activeProfile.forbiddenTerms.slice(0, 30).map((t) => sanitizeUntrustedInput(t, 60)).filter(Boolean);
+      if (safeTerms.length > 0) {
+        systemPrompt += `\n- FORBIDDEN TERMS: ${safeTerms.join(', ')}`;
+      }
     }
     systemPrompt += `\n\nSTRICT INSTRUCTION: Overwrite default persona behavior with these Forge directives where they conflict.`;
   }
@@ -148,10 +157,12 @@ export function buildGhostTypingPlan(text, stealthLevel = 'standard', seed = 0) 
   const payload = String(text ?? '');
   const presets = {
     paranoid: { baseMs: 135, jitterMs: 165, punctuationPauseMs: 360, typoRate: 0.02 },
+    human: { baseMs: 110, jitterMs: 145, punctuationPauseMs: 280, typoRate: 0.02 },
     standard: { baseMs: 95, jitterMs: 130, punctuationPauseMs: 220, typoRate: 0.01 },
     turbo: { baseMs: 42, jitterMs: 45, punctuationPauseMs: 90, typoRate: 0 }
   };
-  const cfg = presets[stealthLevel] || presets.standard;
+  const resolvedLevel = stealthLevel === 'fast' ? 'turbo' : stealthLevel;
+  const cfg = presets[resolvedLevel] || presets.standard;
 
   let rngState = (Number(seed) || payload.length * 2654435761) >>> 0;
   const nextRand = () => {
@@ -182,7 +193,7 @@ export function buildGhostTypingPlan(text, stealthLevel = 'standard', seed = 0) 
   }
 
   return {
-    stealthLevel: presets[stealthLevel] ? stealthLevel : 'standard',
+    stealthLevel: presets[resolvedLevel] ? resolvedLevel : 'standard',
     charCount: payload.length,
     stepCount: steps.length,
     typoCount,

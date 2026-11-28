@@ -1,4 +1,4 @@
-import { AIHub } from '../core/AIHub.js';
+import { AIHub, redactApiSecrets } from '../core/AIHub.js';
 import {
   analyzeSocialContext,
   buildGhostTypingPlan,
@@ -37,7 +37,7 @@ export const NERA_MCP_TOOLS = [
         author: { type: 'string', description: 'Tên tác giả bài viết/bình luận gốc' },
         persona: {
           type: 'string',
-          enum: ['Hawl', 'Friendly', 'Sarcastic', 'Professional', 'Funny', 'Custom'],
+          enum: [...Object.keys(NERA_DEFAULT_PERSONAS), 'Custom'],
           description: 'Persona mặc định của Nera'
         },
         profileId: { type: 'string', description: 'ID hoặc tên Agent Forge profile tùy chỉnh đã lưu' },
@@ -370,12 +370,17 @@ export function createNeraToolExecutor(options = {}) {
           if (!match) {
             return jsonTextResult({ mode: 'raw_fallback', raw });
           }
-          const parsed = JSON.parse(match[0]);
-          return jsonTextResult({
-            mode: 'live_ai',
-            intents: Array.isArray(parsed.intents) ? parsed.intents.slice(0, 3) : [],
-            recommended: parsed.recommended || parsed.intents?.[0] || ''
-          });
+          try {
+            const parsed = JSON.parse(match[0]);
+            const intents = Array.isArray(parsed.intents) ? parsed.intents.slice(0, 3).map(String) : [];
+            return jsonTextResult({
+              mode: 'live_ai',
+              intents,
+              recommended: parsed.recommended ? String(parsed.recommended) : (intents[0] || '')
+            });
+          } catch {
+            return jsonTextResult({ mode: 'raw_fallback', raw });
+          }
         }
 
         case 'nera_forge_profile': {
@@ -533,7 +538,7 @@ export function createNeraToolExecutor(options = {}) {
           return jsonTextResult(`Unknown Nera MCP tool: "${name}".`, true);
       }
     } catch (err) {
-      return jsonTextResult(`Nera tool error (${name}): ${err?.message || err}`, true);
+      return jsonTextResult(`Nera tool error (${name}): ${redactApiSecrets(err?.message || err)}`, true);
     }
   };
 }
